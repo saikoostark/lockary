@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f3f0eb" />
+    <title>Lockary · Your private vault</title>
+    <script>
+      // Run before the first paint so the page never flashes the wrong mode.
+      // Light is the default. Only a stored "dark" turns the page dark.
+      ;(function () {
+        try {
+          var stored = window.localStorage.getItem('lockary-theme')
+          var mode = stored === 'dark' ? 'dark' : 'light'
+          var root = document.documentElement
+          root.classList.toggle('dark', mode === 'dark')
+          root.style.colorScheme = mode
+          var meta = document.querySelector('meta[name="theme-color"]')
+          if (meta) {
+            meta.setAttribute('content', mode === 'dark' ? '#0a0a0b' : '#f3f0eb')
+          }
+        } catch (error) {
+          // Storage can be blocked. The light default in index.css stays.
+        }
+      })()
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
