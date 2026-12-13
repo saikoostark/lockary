@@ -8,3 +8,18 @@ wheels/
 
 # Virtual environments
 .venv
+
+# Lockary secrets and local data
+.env
+db.sqlite3
+
+# Key files (var/<prefix>.txt, .tmp and _uneeded)
+var/
+
+# Frontend
+lockary-frontend/node_modules/
+lockary-frontend/dist/
+lockary-frontend/.vite/
+
+# Deploy output
+staticfiles/

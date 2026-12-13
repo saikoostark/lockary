@@ -1,0 +1,48 @@
+from __future__ import annotations
+
+from vault.models import Credential
+
+
+def _iso(value):
+    return value.isoformat() if value else None
+
+
+def target_dto(target) -> dict:
+    return {
+        "id": target.id,
+        "kind": target.kind,
+        "value": target.value,
+    }
+
+
+def credential_dto(credential: Credential) -> dict:
+    """Public DTO. It never contains the password or its ciphertext."""
+    return {
+        "id": credential.id,
+        "target": target_dto(credential.target),
+        "label": credential.label,
+        "email": credential.email,
+        "username": credential.username,
+        "phone": credential.phone,
+        "has_password": bool(credential.password_cipher),
+        "password_policy": credential.password_policy,
+        "created_at": _iso(credential.created_at),
+        "updated_at": _iso(credential.updated_at),
+        "last_accessed_at": _iso(credential.last_accessed_at),
+    }
+
+
+def secret_dto(credential: Credential, password: str, qr_code: str) -> dict:
+    return {
+        "id": credential.id,
+        "password": password,
+        "qr_code": qr_code,
+        "last_accessed_at": _iso(credential.last_accessed_at),
+    }
+
+
+def page_dto(items: list, pagination: dict) -> dict:
+    return {
+        "items": [credential_dto(item) for item in items],
+        "pagination": pagination,
+    }

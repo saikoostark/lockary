@@ -1,0 +1,447 @@
+from __future__ import annotations
+
+import json
+
+from django.test import override_settings
+from rest_framework.test import APITestCase
+
+from vault import crypto
+from vault.models import Credential, TargetKind
+from vault.tests.base import KeyFileTestCase
+
+BASE = "/api"
+
+
+class ApiTestCase(KeyFileTestCase, APITestCase):
+    def payload(self, **overrides):
+        data = {
+            "kind": "domain",
+            "target": "example.com",
+            "email": "me@example.com",
+            "username": "me",
+            "phone": "+15551234567",
+            "password": "StrongPass123!",
+            "password_confirm": "StrongPass123!",
+        }
+        data.update(overrides)
+        return data
+
+    def create(self, **overrides):
+        response = self.client.post(
+            f"{BASE}/credentials/", self.payload(**overrides), format="json"
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        return response.json()["data"]
+
+    def test_health_and_metadata(self):
+        response = self.client.get(f"{BASE}/health/")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["data"]["key_available"])
+
+        response = self.client.get(f"{BASE}/metadata/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            [item["value"] for item in response.json()["data"]["kinds"]],
+            ["domain", "package"],
+        )
+        self.assertIn("default_policy", response.json()["data"])
+
+    def test_create_returns_envelope_and_201(self):
+        body = self.create()
+        self.assertEqual(body["target"]["value"], "example.com")
+        self.assertEqual(body["email"], "me@example.com")
+        self.assertNotIn("password", body)
+        self.assertNotIn("password_cipher", body)
+        credential = Credential.objects.get(pk=body["id"])
+        self.assertEqual(
+            crypto.decrypt(credential.password_cipher), "StrongPass123!"
+        )
+
+    def test_create_validation_errors_are_deterministic(self):
+        response = self.client.post(
+            f"{BASE}/credentials/",
+            self.payload(password="weak", password_confirm="weak"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        body = response.json()
+        self.assertFalse(body["success"])
+        self.assertEqual(body["error"]["code"], "validation_error")
+        self.assertIn("password", body["error"]["details"])
+
+        response = self.client.post(
+            f"{BASE}/credentials/",
+            self.payload(email="", username="", phone=""),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("identity", response.json()["error"]["details"])
+
+        response = self.client.post(
+            f"{BASE}/credentials/",
+            self.payload(password_confirm="Mismatch123!"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("password_confirm", response.json()["error"]["details"])
+
+    def test_create_rejects_missing_fields(self):
+        response = self.client.post(f"{BASE}/credentials/", {}, format="json")
+        self.assertEqual(response.status_code, 400)
+        details = response.json()["error"]["details"]
+        for field in ("kind", "target", "password", "password_confirm"):
+            self.assertIn(field, details)
+
+    def test_list_is_paginated_and_hides_passwords(self):
+        for index in range(12):
+            self.create(
+                target=f"site{index}.com",
+                email=f"user{index}@example.com",
+                username=f"user{index}",
+            )
+
+        response = self.client.get(f"{BASE}/credentials/?page=2&page_size=5")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(len(data["items"]), 5)
+        self.assertEqual(data["pagination"]["total"], 12)
+        self.assertEqual(data["pagination"]["total_pages"], 3)
+        self.assertTrue(data["pagination"]["has_next"])
+        for item in data["items"]:
+            self.assertNotIn("password", item)
+            self.assertNotIn("password_cipher", item)
+        self.assertNotIn("password_cipher", json.dumps(data))
+
+    def test_invalid_pagination(self):
+        response = self.client.get(f"{BASE}/credentials/?page=0")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
+
+        response = self.client.get(f"{BASE}/credentials/?page_size=500")
+        self.assertEqual(response.status_code, 400)
+
+    def test_search_filters_and_combine(self):
+        self.create(target="github.com", email="dev@example.com", username="dev")
+        self.create(
+            target="com.github.android",
+            kind="package",
+            email="mobile@example.com",
+            username="mobile",
+            phone="",
+        )
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/", {"target": "github"}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"domain": "github", "email": "mobile", "combine": "and"},
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 0)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"domain": "github", "email": "mobile", "combine": "or"},
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/", {"package": "github"}, format="json"
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+
+    def test_search_invalid_combine_and_kind(self):
+        response = self.client.post(
+            f"{BASE}/credentials/search/", {"combine": "xor"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("combine", response.json()["error"]["details"])
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"kind": "website"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_search_with_stacked_blocks(self):
+        self.create(target="github.com", email="dev@example.com", username="dev")
+        self.create(
+            target="com.github.android",
+            kind="package",
+            email="mobile@example.com",
+            username="mobile",
+            phone="",
+        )
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {
+                "blocks": [
+                    {"field": "target", "value": "github"},
+                    {"field": "email", "value": "mobile", "connector": "and"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {
+                "blocks": [
+                    {"field": "target", "value": "github"},
+                    {"field": "email", "value": "mobile", "connector": "or"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"blocks": [{"field": "kind", "value": "package"}]},
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"blocks": [{"field": "kind", "value": "app"}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {"blocks": [{"field": "wrong", "value": "x"}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_search_with_nested_groups(self):
+        self.create(target="github.com", email="dev@example.com", username="dev")
+        self.create(target="github.com", email="other@example.com", username="other")
+        self.create(target="gitlab.com", email="dev@example.com", username="dev2")
+        self.create(target="gitlab.com", email="other@example.com", username="other2")
+
+        # (target github AND email dev) OR (target gitlab AND email other)
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {
+                "groups": {
+                    "type": "group",
+                    "connector": "or",
+                    "children": [
+                        {
+                            "type": "group",
+                            "connector": "and",
+                            "children": [
+                                {"field": "target", "value": "github"},
+                                {"field": "email", "value": "dev"},
+                            ],
+                        },
+                        {
+                            "type": "group",
+                            "connector": "and",
+                            "children": [
+                                {"field": "target", "value": "gitlab"},
+                                {"field": "email", "value": "other"},
+                            ],
+                        },
+                    ],
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+        # (target github OR target gitlab) AND email dev
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {
+                "groups": {
+                    "connector": "and",
+                    "children": [
+                        {
+                            "type": "group",
+                            "connector": "or",
+                            "children": [
+                                {"type": "condition", "field": "target", "value": "github"},
+                                {"type": "condition", "field": "target", "value": "gitlab"},
+                            ],
+                        },
+                        {"type": "condition", "field": "email", "value": "dev"},
+                    ],
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+        # Empty conditions are ignored, so this is only email=dev.
+        response = self.client.post(
+            f"{BASE}/credentials/search/",
+            {
+                "groups": {
+                    "type": "group",
+                    "connector": "and",
+                    "children": [
+                        {"type": "condition", "field": "target", "value": ""},
+                        {"type": "condition", "field": "email", "value": "dev"},
+                    ],
+                }
+            },
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 2)
+
+    def test_search_rejects_bad_groups(self):
+        for body in (
+            {"groups": {"type": "xor"}},
+            {"groups": {"type": "group", "connector": "xor", "children": []}},
+            {"groups": {"type": "condition", "field": "wrong", "value": "x"}},
+            {"groups": {"type": "condition", "field": "target", "value": 5}},
+            {"groups": {"type": "group", "children": "nope"}},
+        ):
+            response = self.client.post(
+                f"{BASE}/credentials/search/", body, format="json"
+            )
+            self.assertEqual(response.status_code, 400, body)
+
+    def test_search_phone(self):
+        self.create(phone="+201001234567")
+        response = self.client.post(
+            f"{BASE}/credentials/search/", {"phone": "0100123"}, format="json"
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+
+    def test_detail_get_update_and_404(self):
+        created = self.create()
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["id"], created["id"])
+
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"email": "new@example.com"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["email"], "new@example.com")
+
+        response = self.client.put(
+            f"{BASE}/credentials/{created['id']}/",
+            {"password": "AnotherPass456!", "password_confirm": "AnotherPass456!"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+
+        response = self.client.get(f"{BASE}/credentials/999999/")
+        self.assertEqual(response.status_code, 404)
+        body = response.json()
+        self.assertFalse(body["success"])
+        self.assertEqual(body["error"]["code"], "not_found")
+
+    def test_secret_route(self):
+        created = self.create()
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/secret/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(data["password"], "StrongPass123!")
+        self.assertTrue(data["qr_code"].startswith("data:image/png;base64,"))
+        self.assertIsNotNone(data["last_accessed_at"])
+
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/")
+        self.assertIsNotNone(response.json()["data"]["last_accessed_at"])
+
+        response = self.client.post(f"{BASE}/credentials/{created['id']}/secret/")
+        self.assertEqual(response.status_code, 405)
+
+    def test_delete(self):
+        created = self.create()
+        response = self.client.delete(f"{BASE}/credentials/{created['id']}/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"], {"deleted": True, "id": created["id"]})
+        self.assertFalse(Credential.objects.filter(pk=created["id"]).exists())
+
+    def test_duplicates_endpoint(self):
+        created = self.create()
+        response = self.client.get(
+            f"{BASE}/credentials/duplicates/",
+            {
+                "kind": "domain",
+                "target": "Example.com",
+                "email": "me@example.com",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertTrue(data["has_matches"])
+        self.assertEqual(data["matches"][0]["id"], created["id"])
+
+        response = self.client.get(
+            f"{BASE}/credentials/duplicates/",
+            {"kind": "domain", "target": "example.com", "email": "x@example.com"},
+        )
+        self.assertFalse(response.json()["data"]["has_matches"])
+
+    def test_password_generate_and_validate(self):
+        response = self.client.post(
+            f"{BASE}/passwords/generate/",
+            {"policy": {"min_length": 20, "has_special": False}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        password = response.json()["data"]["password"]
+        self.assertEqual(len(password), 20)
+
+        response = self.client.post(
+            f"{BASE}/passwords/validate/",
+            {"password": password, "policy": {"min_length": 20, "has_special": False}},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["data"]["valid"])
+
+        response = self.client.post(
+            f"{BASE}/passwords/validate/", {"password": "weak"}, format="json"
+        )
+        self.assertFalse(response.json()["data"]["valid"])
+        self.assertTrue(response.json()["data"]["errors"])
+
+    def test_method_not_allowed(self):
+        response = self.client.put(f"{BASE}/credentials/", {}, format="json")
+        self.assertEqual(response.status_code, 405)
+        body = response.json()
+        self.assertFalse(body["success"])
+        self.assertEqual(body["error"]["code"], "method_not_allowed")
+
+    def test_missing_key_returns_503(self):
+        created = self.create()
+        self.key_file.unlink()
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/secret/")
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.json()["error"]["code"], "key_unavailable")
+
+        response = self.client.post(
+            f"{BASE}/credentials/",
+            self.payload(target="other.com"),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 503)
+
+    def test_destroying_old_key_hides_password(self):
+        created = self.create()
+        self.key_file.write_text(crypto.encode_key(crypto.generate_key()) + "\n", encoding="utf-8")
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/secret/")
+        self.assertEqual(response.status_code, 500)
+        self.assertEqual(response.json()["error"]["code"], "decryption_failed")

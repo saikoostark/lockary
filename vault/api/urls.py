@@ -1,0 +1,19 @@
+from django.urls import path
+
+from vault.api import views
+
+urlpatterns = [
+    path("health/", views.health, name="health"),
+    path("metadata/", views.metadata, name="metadata"),
+    path("credentials/", views.credential_collection, name="credential-collection"),
+    path("credentials/search/", views.credential_search, name="credential-search"),
+    path("credentials/duplicates/", views.credential_duplicates, name="credential-duplicates"),
+    path("credentials/<int:credential_id>/", views.credential_detail, name="credential-detail"),
+    path(
+        "credentials/<int:credential_id>/secret/",
+        views.credential_secret,
+        name="credential-secret",
+    ),
+    path("passwords/generate/", views.password_generate, name="password-generate"),
+    path("passwords/validate/", views.password_validate, name="password-validate"),
+]
