@@ -1,10 +1,12 @@
 import type {
   ApiErrorBody,
+  Authenticator,
   Credential,
   CredentialPage,
   CredentialPayload,
   DuplicateQuery,
   DuplicateWarning,
+  FieldQr,
   GeneratedPassword,
   Health,
   PagedQuery,
@@ -12,6 +14,7 @@ import type {
   PasswordPolicy,
   SearchQuery,
   Secret,
+  SecretField,
 } from '../types'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api'
@@ -93,6 +96,12 @@ export const api = {
   deleteCredential: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/credentials/${id}/`, { method: 'DELETE' }),
   revealSecret: (id: number) => request<Secret>(`/credentials/${id}/secret/`),
+  fieldQr: (id: number, field: SecretField) =>
+    request<FieldQr>(`/credentials/${id}/qr/${field}/`),
+  listAuthenticators: (search = '') =>
+    request<{ items: Authenticator[] }>('/authenticators/', { params: { search } }),
+  createAuthenticator: (name: string) =>
+    request<Authenticator>('/authenticators/', { method: 'POST', body: { name } }),
   checkDuplicates: (params: DuplicateQuery) =>
     request<DuplicateWarning>('/credentials/duplicates/', { params: { ...params } }),
   generatePassword: (policy: PasswordPolicy) =>

@@ -8,6 +8,8 @@ export function makeCredential(overrides: Partial<Credential> = {}): Credential 
     email: 'me@example.com',
     username: '',
     phone: '',
+    recovery_email: '',
+    authenticator: '',
     has_password: true,
     password_policy: {
       min_length: 12,

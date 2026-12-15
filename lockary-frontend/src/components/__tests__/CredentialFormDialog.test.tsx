@@ -10,6 +10,8 @@ vi.mock('../../api/client', () => ({
   ApiError: class ApiError extends Error {},
   api: {
     generatePassword: vi.fn(),
+    listAuthenticators: vi.fn(),
+    createAuthenticator: vi.fn(),
   },
 }))
 
@@ -32,6 +34,11 @@ function setup(props: { credential?: ReturnType<typeof makeCredential> | null } 
 describe('CredentialFormDialog', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockedApi.listAuthenticators.mockResolvedValue({ items: [] })
+    mockedApi.createAuthenticator.mockImplementation(async (name: string) => ({
+      id: 1,
+      name,
+    }))
   })
 
   it('requires target, identity and password before saving', async () => {
@@ -135,6 +142,67 @@ describe('CredentialFormDialog', () => {
 
     expect(screen.getAllByText('No special character').length).toBeGreaterThan(0)
     expect(onRequestSave).not.toHaveBeenCalled()
+  })
+
+  it('sends a recovery email and adds a new authenticator name', async () => {
+    const user = userEvent.setup()
+    const { onRequestSave } = setup()
+
+    await user.type(screen.getByLabelText('Domain'), 'github.com')
+    await user.type(screen.getByLabelText('Email'), 'dev@example.com')
+    await user.type(screen.getByLabelText('Recovery email (optional)'), 'backup@example.com')
+    await user.type(screen.getByLabelText('Authenticator (optional)'), 'Authy')
+    await user.click(screen.getByText('Add "Authy"'))
+    await user.type(screen.getByLabelText('Password'), 'StrongPass123!')
+    await user.type(screen.getByLabelText('Confirm password'), 'StrongPass123!')
+    await user.click(screen.getByRole('button', { name: 'Add credential' }))
+
+    await waitFor(() => expect(onRequestSave).toHaveBeenCalledTimes(1))
+    expect(mockedApi.createAuthenticator).toHaveBeenCalledWith('Authy')
+    expect(onRequestSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recovery_email: 'backup@example.com',
+        authenticator: 'Authy',
+      }),
+    )
+  })
+
+  it('selects an existing authenticator from a searchable list', async () => {
+    const user = userEvent.setup()
+    mockedApi.listAuthenticators.mockResolvedValue({
+      items: [
+        { id: 1, name: 'Authy' },
+        { id: 2, name: 'Google Authenticator' },
+      ],
+    })
+    const { onRequestSave } = setup()
+
+    await waitFor(() => expect(mockedApi.listAuthenticators).toHaveBeenCalled())
+    await user.type(screen.getByLabelText('Domain'), 'github.com')
+    await user.type(screen.getByLabelText('Email'), 'dev@example.com')
+    await user.type(screen.getByLabelText('Authenticator (optional)'), 'goog')
+    await user.click(await screen.findByText('Google Authenticator'))
+    await user.type(screen.getByLabelText('Password'), 'StrongPass123!')
+    await user.type(screen.getByLabelText('Confirm password'), 'StrongPass123!')
+    await user.click(screen.getByRole('button', { name: 'Add credential' }))
+
+    await waitFor(() => expect(onRequestSave).toHaveBeenCalledTimes(1))
+    expect(mockedApi.createAuthenticator).not.toHaveBeenCalled()
+    expect(onRequestSave).toHaveBeenCalledWith(
+      expect.objectContaining({ authenticator: 'Google Authenticator' }),
+    )
+  })
+
+  it('fills the recovery email and authenticator when editing', () => {
+    setup({
+      credential: makeCredential({
+        recovery_email: 'backup@example.com',
+        authenticator: 'Authy',
+      }),
+    })
+
+    expect(screen.getByLabelText('Recovery email (optional)')).toHaveValue('backup@example.com')
+    expect(screen.getByLabelText('Authenticator (optional)')).toHaveValue('Authy')
   })
 
   it('edits without a new password', async () => {

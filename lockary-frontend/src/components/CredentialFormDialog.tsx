@@ -6,6 +6,7 @@ import VisibilityIcon from '@mui/icons-material/Visibility'
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
 import {
   Alert,
+  Autocomplete,
   Box,
   Button,
   Checkbox,
@@ -39,6 +40,8 @@ interface FormValues {
   email: string
   username: string
   phone: string
+  recovery_email: string
+  authenticator: string
   password: string
   password_confirm: string
 }
@@ -50,6 +53,8 @@ const EMPTY_VALUES: FormValues = {
   email: '',
   username: '',
   phone: '',
+  recovery_email: '',
+  authenticator: '',
   password: '',
   password_confirm: '',
 }
@@ -86,6 +91,24 @@ export default function CredentialFormDialog({
   const [generating, setGenerating] = useState(false)
   const [visible, setVisible] = useState(false)
   const [advanced, setAdvanced] = useState(false)
+  const [authenticatorOptions, setAuthenticatorOptions] = useState<string[]>([])
+  const [authenticatorInput, setAuthenticatorInput] = useState('')
+
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    api
+      .listAuthenticators()
+      .then((data) => {
+        if (active) setAuthenticatorOptions(data.items.map((item) => item.name))
+      })
+      .catch(() => {
+        if (active) setAuthenticatorOptions([])
+      })
+    return () => {
+      active = false
+    }
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -98,11 +121,14 @@ export default function CredentialFormDialog({
             email: credential.email || '',
             username: credential.username || '',
             phone: credential.phone || '',
+            recovery_email: credential.recovery_email || '',
+            authenticator: credential.authenticator || '',
             password: '',
             password_confirm: '',
           }
         : { ...EMPTY_VALUES },
     )
+    setAuthenticatorInput(credential?.authenticator || '')
     setPolicy(normalizePolicy(credential?.password_policy))
     setErrors({})
     setFormError('')
@@ -119,6 +145,36 @@ export default function CredentialFormDialog({
 
   const setPolicyField = <K extends keyof PasswordPolicy>(field: K, value: PasswordPolicy[K]) =>
     setPolicy((prev) => ({ ...prev, [field]: value }))
+
+  const handleAuthenticatorChange = (raw: string) => {
+    const value = raw.trim()
+    setValues((prev) => ({ ...prev, authenticator: value }))
+    setAuthenticatorInput(value)
+    if (!value) return
+    const existing = authenticatorOptions.find(
+      (name) => name.toLowerCase() === value.toLowerCase(),
+    )
+    if (existing) {
+      setValues((prev) => ({ ...prev, authenticator: existing }))
+      setAuthenticatorInput(existing)
+      return
+    }
+    setAuthenticatorOptions((prev) => [...prev, value])
+    api
+      .createAuthenticator(value)
+      .then((saved) => {
+        setAuthenticatorOptions((prev) =>
+          prev.map((name) => (name === value ? saved.name : name)),
+        )
+        setValues((prev) =>
+          prev.authenticator === value ? { ...prev, authenticator: saved.name } : prev,
+        )
+        setAuthenticatorInput((prev) => (prev === value ? saved.name : prev))
+      })
+      .catch(() => {
+        // The credential save also creates the name.
+      })
+  }
 
   const targetIsPackage = values.kind === 'package'
   const identityMissing = !values.email.trim() && !values.username.trim() && !values.phone.trim()
@@ -188,6 +244,8 @@ export default function CredentialFormDialog({
         email: values.email.trim(),
         username: values.username.trim(),
         phone: values.phone.trim(),
+        recovery_email: values.recovery_email.trim(),
+        authenticator: values.authenticator.trim(),
         policy,
       }
       if (values.password) {
@@ -249,6 +307,56 @@ export default function CredentialFormDialog({
               placeholder="Work, personal…"
               fullWidth
             />
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <TextField
+                label="Recovery email (optional)"
+                value={values.recovery_email}
+                onChange={setField('recovery_email')}
+                placeholder="backup@example.com"
+              />
+              <Autocomplete
+                freeSolo
+                options={authenticatorOptions}
+                value={values.authenticator || null}
+                inputValue={authenticatorInput}
+                onChange={(_, next) =>
+                  handleAuthenticatorChange(typeof next === 'string' ? next : '')
+                }
+                onInputChange={(_, next) => setAuthenticatorInput(next)}
+                filterOptions={(options, state) => {
+                  const query = state.inputValue.trim().toLowerCase()
+                  const filtered = options.filter((name) =>
+                    name.toLowerCase().includes(query),
+                  )
+                  const raw = state.inputValue.trim()
+                  if (
+                    raw &&
+                    !options.some((name) => name.toLowerCase() === raw.toLowerCase())
+                  ) {
+                    filtered.push(raw)
+                  }
+                  return filtered
+                }}
+                getOptionLabel={(option) => option}
+                renderOption={(props, option) => {
+                  const { key, ...rest } = props
+                  const isNew = !authenticatorOptions.includes(option)
+                  return (
+                    <li key={key} {...rest}>
+                      {isNew ? `Add "${option}"` : option}
+                    </li>
+                  )
+                }}
+                renderInput={(params) => (
+                  <TextField
+                    {...params}
+                    label="Authenticator (optional)"
+                    placeholder="Search or add a name, for example Authy"
+                  />
+                )}
+              />
+            </div>
 
             <Box>
               <Typography variant="subtitle2" gutterBottom>

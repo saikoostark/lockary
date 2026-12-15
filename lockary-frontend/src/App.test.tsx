@@ -18,6 +18,8 @@ vi.mock('./api/client', () => ({
     revealSecret: vi.fn(),
     checkDuplicates: vi.fn(),
     generatePassword: vi.fn(),
+    listAuthenticators: vi.fn(),
+    createAuthenticator: vi.fn(),
   },
 }))
 
@@ -30,6 +32,7 @@ describe('App', () => {
     document.documentElement.classList.remove('dark')
     mockedApi.health.mockResolvedValue({ status: 'ok', key_available: true })
     mockedApi.listCredentials.mockResolvedValue(makePage([makeCredential()]))
+    mockedApi.listAuthenticators.mockResolvedValue({ items: [] })
   })
 
   it('lists saved entries and counts them', async () => {

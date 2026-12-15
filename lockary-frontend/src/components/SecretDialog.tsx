@@ -1,4 +1,5 @@
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import QrCode2Icon from '@mui/icons-material/QrCode2'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
 import {
@@ -21,8 +22,8 @@ import { useEffect, useState } from 'react'
 
 import { api } from '../api/client'
 import { MONO_FONT } from '../theme'
-import type { Credential, Secret } from '../types'
-import { targetLabel } from '../utils'
+import type { Credential, Secret, SecretField } from '../types'
+import { maskEmail, maskPhone, maskUsername, targetLabel } from '../utils'
 
 interface Props {
   credential: Credential | null
@@ -31,18 +32,41 @@ interface Props {
   onCopied?: (message: string, severity?: 'success' | 'warning') => void
 }
 
+interface FieldRow {
+  field: SecretField
+  label: string
+  value: string
+  masked: string
+}
+
+const EMPTY_VISIBLE: Record<SecretField, boolean> = {
+  password: false,
+  email: false,
+  username: false,
+  phone: false,
+  recovery_email: false,
+}
+
+function ariaName(field: SecretField): string {
+  return field === 'recovery_email' ? 'recovery email' : field
+}
+
 export default function SecretDialog({ credential, open, onClose, onCopied }: Props) {
   const [state, setState] = useState<{ loading: boolean; data: Secret | null; error: string }>({
     loading: false,
     data: null,
     error: '',
   })
-  const [visible, setVisible] = useState(false)
+  const [visible, setVisible] = useState<Record<SecretField, boolean>>(EMPTY_VISIBLE)
+  const [qrCodes, setQrCodes] = useState<Partial<Record<SecretField, string>>>({})
+  const [qrError, setQrError] = useState('')
 
   useEffect(() => {
     if (!open || !credential) return undefined
     let active = true
-    setVisible(false)
+    setVisible(EMPTY_VISIBLE)
+    setQrCodes({})
+    setQrError('')
     setState({ loading: true, data: null, error: '' })
     api
       .revealSecret(credential.id)
@@ -57,13 +81,81 @@ export default function SecretDialog({ credential, open, onClose, onCopied }: Pr
     }
   }, [open, credential])
 
-  const copy = async () => {
-    if (!state.data) return
+  const fields: FieldRow[] = []
+  if (state.data) {
+    fields.push({
+      field: 'password',
+      label: 'Password',
+      value: state.data.password,
+      masked: '',
+    })
+    if (credential?.email) {
+      fields.push({
+        field: 'email',
+        label: 'Email',
+        value: credential.email,
+        masked: maskEmail(credential.email),
+      })
+    }
+    if (credential?.username) {
+      fields.push({
+        field: 'username',
+        label: 'Username',
+        value: credential.username,
+        masked: maskUsername(credential.username),
+      })
+    }
+    if (credential?.phone) {
+      fields.push({
+        field: 'phone',
+        label: 'Phone',
+        value: credential.phone,
+        masked: maskPhone(credential.phone),
+      })
+    }
+    if (credential?.recovery_email) {
+      fields.push({
+        field: 'recovery_email',
+        label: 'Recovery email',
+        value: credential.recovery_email,
+        masked: maskEmail(credential.recovery_email),
+      })
+    }
+  }
+
+  const toggleVisible = (field: SecretField) => {
+    setVisible((current) => ({ ...current, [field]: !current[field] }))
+  }
+
+  const copy = async (label: string, value: string) => {
     try {
-      await navigator.clipboard.writeText(state.data.password)
-      onCopied?.('Password copied to the clipboard.')
+      await navigator.clipboard.writeText(value)
+      onCopied?.(`${label} copied to the clipboard.`)
     } catch {
       onCopied?.('Cannot copy. Select the text and copy it by hand.', 'warning')
+    }
+  }
+
+  const toggleQr = async (row: FieldRow) => {
+    if (qrCodes[row.field]) {
+      setQrCodes((current) => {
+        const next = { ...current }
+        delete next[row.field]
+        return next
+      })
+      return
+    }
+    setQrError('')
+    if (row.field === 'password' && state.data?.qr_code) {
+      setQrCodes((current) => ({ ...current, password: state.data!.qr_code }))
+      return
+    }
+    if (!credential) return
+    try {
+      const data = await api.fieldQr(credential.id, row.field)
+      setQrCodes((current) => ({ ...current, [row.field]: data.qr_code }))
+    } catch (error) {
+      setQrError(error instanceof Error ? error.message : 'Cannot make the QR code.')
     }
   }
 
@@ -82,54 +174,119 @@ export default function SecretDialog({ credential, open, onClose, onCopied }: Pr
         ) : state.error ? (
           <Alert severity="error">{state.error}</Alert>
         ) : state.data ? (
-          <Stack spacing={2} alignItems="center">
-            <Box
-              component="img"
-              src={state.data.qr_code}
-              alt="QR code with the password"
-              sx={{
-                width: 224,
-                height: 224,
-                bgcolor: 'white',
-                borderRadius: 1.5,
-                p: 1.5,
-                border: '1px solid',
-                borderColor: 'divider',
-              }}
-            />
-            <Typography variant="caption" color="text.secondary" textAlign="center">
-              The QR code contains only the password.
-            </Typography>
-
-            <TextField
-              label="Password"
-              value={state.data.password}
-              fullWidth
-              type={visible ? 'text' : 'password'}
-              InputProps={{
-                readOnly: true,
-                sx: { fontFamily: MONO_FONT },
-                endAdornment: (
-                  <InputAdornment position="end">
-                    <Tooltip title={visible ? 'Hide' : 'Show'}>
-                      <IconButton
-                        edge="end"
-                        onClick={() => setVisible((value) => !value)}
-                        aria-label={visible ? 'Hide password' : 'Show password'}
-                      >
-                        {visible ? <VisibilityOffIcon /> : <VisibilityIcon />}
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Copy">
-                      <IconButton edge="end" onClick={copy} aria-label="Copy password">
-                        <ContentCopyIcon />
-                      </IconButton>
-                    </Tooltip>
-                  </InputAdornment>
-                ),
-              }}
-            />
-            <Typography variant="caption" color="text.secondary" sx={{ alignSelf: 'flex-start' }}>
+          <Stack spacing={2}>
+            {qrError ? <Alert severity="error">{qrError}</Alert> : null}
+            {fields.map((row) => {
+              const name = row.field
+              const nameText = ariaName(name)
+              const shown = visible[row.field]
+              const shownQr = qrCodes[row.field]
+              const displayValue = shown ? row.value : name === 'password' ? row.value : row.masked
+              return (
+                <Box key={row.field}>
+                  <TextField
+                    label={row.label}
+                    value={displayValue}
+                    fullWidth
+                    size="small"
+                    type={name === 'password' && !shown ? 'password' : 'text'}
+                    InputProps={{
+                      readOnly: true,
+                      sx: { fontFamily: MONO_FONT },
+                      endAdornment: (
+                        <InputAdornment position="end">
+                          <Tooltip title={shown ? 'Hide' : 'Show'}>
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              onClick={() => toggleVisible(row.field)}
+                              aria-label={`${shown ? 'Hide' : 'Show'} ${nameText}`}
+                            >
+                              {shown ? (
+                                <VisibilityOffIcon fontSize="small" />
+                              ) : (
+                                <VisibilityIcon fontSize="small" />
+                              )}
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="Copy">
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              onClick={() => copy(row.label, row.value)}
+                              aria-label={`Copy ${nameText}`}
+                            >
+                              <ContentCopyIcon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                          <Tooltip title="QR code">
+                            <IconButton
+                              edge="end"
+                              size="small"
+                              onClick={() => toggleQr(row)}
+                              aria-label={
+                                shownQr
+                                  ? `Hide QR code for ${nameText}`
+                                  : `Show QR code for ${nameText}`
+                              }
+                            >
+                              <QrCode2Icon fontSize="small" />
+                            </IconButton>
+                          </Tooltip>
+                        </InputAdornment>
+                      ),
+                    }}
+                  />
+                  {shownQr ? (
+                    <Stack spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
+                      <Box
+                        component="img"
+                        src={shownQr}
+                        alt={`QR code with the ${nameText}`}
+                        sx={{
+                          width: 200,
+                          height: 200,
+                          bgcolor: 'white',
+                          borderRadius: 1.5,
+                          p: 1.5,
+                          border: '1px solid',
+                          borderColor: 'divider',
+                        }}
+                      />
+                      <Typography variant="caption" color="text.secondary" textAlign="center">
+                        The QR code contains only the {nameText}.
+                      </Typography>
+                    </Stack>
+                  ) : null}
+                </Box>
+              )
+            })}
+            {credential?.authenticator ? (
+              <TextField
+                label="Authenticator"
+                value={credential.authenticator}
+                fullWidth
+                size="small"
+                InputProps={{
+                  readOnly: true,
+                  endAdornment: (
+                    <InputAdornment position="end">
+                      <Tooltip title="Copy">
+                        <IconButton
+                          edge="end"
+                          size="small"
+                          onClick={() => copy('Authenticator', credential.authenticator)}
+                          aria-label="Copy authenticator"
+                        >
+                          <ContentCopyIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </InputAdornment>
+                  ),
+                }}
+              />
+            ) : null}
+            <Typography variant="caption" color="text.secondary">
               Last opened:{' '}
               {state.data.last_accessed_at
                 ? new Date(state.data.last_accessed_at).toLocaleString()

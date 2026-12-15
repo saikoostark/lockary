@@ -23,7 +23,7 @@ import {
 } from '@mui/material'
 
 import type { Credential, Pagination } from '../types'
-import { formatDate, monogram } from '../utils'
+import { formatDate, maskField, monogram } from '../utils'
 
 interface Props {
   credentials: Credential[]
@@ -83,9 +83,9 @@ function SiteCell({ credential }: { credential: Credential }) {
 function IdentityCell({ credential }: { credential: Credential }) {
   const rows: [string, string][] = (
     [
-      ['Email', credential.email],
-      ['User', credential.username],
-      ['Phone', credential.phone],
+      ['Email', maskField('email', credential.email)],
+      ['User', maskField('username', credential.username)],
+      ['Phone', maskField('phone', credential.phone)],
     ] as [string, string][]
   ).filter(([, value]) => Boolean(value))
 

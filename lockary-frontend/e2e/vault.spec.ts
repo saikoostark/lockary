@@ -27,7 +27,11 @@ test('add, search, reveal and delete one credential', async ({ page }) => {
 
   await row.getByRole('button', { name: 'Show password' }).click()
   const secretDialog = page.getByRole('dialog')
+  await expect(secretDialog.getByAltText('QR code with the password')).toHaveCount(0)
+  await secretDialog.getByRole('button', { name: 'Show QR code for password' }).click()
   await expect(secretDialog.getByAltText('QR code with the password')).toBeVisible()
+  await secretDialog.getByRole('button', { name: 'Hide QR code for password' }).click()
+  await expect(secretDialog.getByAltText('QR code with the password')).toHaveCount(0)
   await secretDialog.getByRole('button', { name: 'Show password' }).click()
   await expect(secretDialog.getByRole('textbox', { name: 'Password' })).toHaveValue(password)
   await secretDialog.getByRole('button', { name: 'Close' }).click()

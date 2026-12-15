@@ -28,6 +28,8 @@ export interface Credential {
   email: string
   username: string
   phone: string
+  recovery_email: string
+  authenticator: string
   has_password: boolean
   password_policy: PasswordPolicy
   created_at: string | null
@@ -49,11 +51,23 @@ export interface CredentialPage {
   pagination: Pagination
 }
 
+export type SecretField = 'password' | 'email' | 'username' | 'phone' | 'recovery_email'
+
+export interface Authenticator {
+  id: number
+  name: string
+}
+
 export interface Secret {
   id: number
   password: string
   qr_code: string
   last_accessed_at: string | null
+}
+
+export interface FieldQr {
+  field: SecretField
+  qr_code: string
 }
 
 export interface Health {
@@ -107,6 +121,8 @@ export interface CredentialPayload {
   email: string
   username: string
   phone: string
+  recovery_email: string
+  authenticator: string
   password?: string
   password_confirm?: string
   policy: PasswordPolicy

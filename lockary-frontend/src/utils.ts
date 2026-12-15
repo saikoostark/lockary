@@ -100,3 +100,56 @@ export function monogram(value: string): string {
   const clean = value.replace(/^www\./, '')
   return (clean[0] || '?').toUpperCase()
 }
+
+/** Keep a few characters at the ends and hide the rest with '*'. */
+function maskPart(value: string, keepStart: number, keepEnd: number, minStars = 0): string {
+  const chars = Array.from(value)
+  const len = chars.length
+  if (len === 0) return ''
+  const hidden = len - keepStart - keepEnd
+  if (hidden <= 0) {
+    if (keepEnd === 0) {
+      return (
+        chars.slice(0, keepStart).join('') +
+        '*'.repeat(Math.max(minStars, len - keepStart))
+      )
+    }
+    if (len === 1) return '*'
+    return chars[0] + '*'.repeat(Math.max(minStars, len - 2)) + chars[len - 1]
+  }
+  return (
+    chars.slice(0, keepStart).join('') +
+    '*'.repeat(Math.max(minStars, hidden)) +
+    (keepEnd > 0 ? chars.slice(len - keepEnd).join('') : '')
+  )
+}
+
+/** exampleemail@gmail.com -> ex********il@gm***.co* */
+export function maskEmail(value: string): string {
+  const email = value.trim()
+  const at = email.lastIndexOf('@')
+  if (at <= 0) return maskPart(email, 2, 2, 3)
+  const local = maskPart(email.slice(0, at), 2, 2, 3)
+  const domain = email.slice(at + 1)
+  const dot = domain.lastIndexOf('.')
+  if (dot <= 0) return `${local}@${maskPart(domain, 2, 0, 3)}`
+  const host = maskPart(domain.slice(0, dot), 2, 0, 3)
+  const tld = maskPart(domain.slice(dot + 1), 2, 0)
+  return `${local}@${host}.${tld}`
+}
+
+/** johndoe -> jo***oe */
+export function maskUsername(value: string): string {
+  return value ? maskPart(value.trim(), 2, 2, 3) : ''
+}
+
+/** +15551234567 -> +15******567 */
+export function maskPhone(value: string): string {
+  return value ? maskPart(value.trim(), 3, 3, 3) : ''
+}
+
+export function maskField(field: 'email' | 'username' | 'phone', value: string): string {
+  if (field === 'email') return maskEmail(value)
+  if (field === 'username') return maskUsername(value)
+  return maskPhone(value)
+}

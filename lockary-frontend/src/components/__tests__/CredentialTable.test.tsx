@@ -34,12 +34,33 @@ function setup(props: Partial<ComponentProps<typeof CredentialTable>> = {}) {
 }
 
 describe('CredentialTable', () => {
-  it('shows target and identity but never a password', () => {
+  it('shows target and masked identity but never a password', () => {
     setup()
     expect(screen.getByText('com.whatsapp')).toBeInTheDocument()
-    expect(screen.getByText('me@example.com')).toBeInTheDocument()
+    expect(screen.getByText('m***e@ex*****.co*')).toBeInTheDocument()
+    expect(screen.queryByText('me@example.com')).not.toBeInTheDocument()
     expect(screen.getByText('pkg')).toBeInTheDocument()
     expect(screen.queryByText(/password/i)).not.toBeInTheDocument()
+  })
+
+  it('masks email, username and phone', () => {
+    setup({
+      credentials: [
+        makeCredential({
+          id: 8,
+          email: 'exampleemail@gmail.com',
+          username: 'johndoe',
+          phone: '+15551234567',
+        }),
+      ],
+    })
+
+    expect(screen.getByText(/ex\*{8}il@gm\*{3}\.co\*/)).toBeInTheDocument()
+    expect(screen.getByText('jo***oe')).toBeInTheDocument()
+    expect(screen.getByText('+15******567')).toBeInTheDocument()
+    expect(screen.queryByText('exampleemail@gmail.com')).not.toBeInTheDocument()
+    expect(screen.queryByText('johndoe')).not.toBeInTheDocument()
+    expect(screen.queryByText('+15551234567')).not.toBeInTheDocument()
   })
 
   it('calls the row actions', async () => {
