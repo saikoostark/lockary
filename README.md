@@ -19,9 +19,22 @@ on `127.0.0.1` or behind a private network.
   phone.
 - Encrypts every password with AES-256-GCM and a master key from a key file.
   The key is never stored in the database or in the code.
-- Keeps the password out of the table. A row shows a **Reveal** button. Reveal
-  asks the API for the password, shows it with a QR code, a copy button and an
-  eye toggle, and sets `last_accessed_at`.
+- Keeps the password out of the table. Identity fields in a row are masked:
+  email keeps the first 2 and last 2 letters of the name part, the first 2 of
+  the domain and the first 2 of the top-level domain; username keeps the first
+  2 and last 2 characters; phone keeps the first 3 and last 3 digits. The rest
+  is shown as `*`.
+- A row shows a **Reveal** button. Reveal asks the API for the password and
+  sets `last_accessed_at`. The dialog shows one row for each field that has a
+  value (password, email, username, phone, recovery email). Each row has
+  **Show / Hide**, **Copy** and **QR code** icons. A QR code shows only when
+  you ask for it, so a normal copy does not put the code on the screen.
+- Keeps a **recovery email** and an **authenticator** name for a login. Both are
+  optional. The recovery email is masked in the dialog like the other email.
+  The recovery email does not show in the table.
+- The authenticator name is a searchable select in the add and edit forms. You
+  can pick a saved name or type a new one and select **Add "..."**. The new
+  name is saved for the next time.
 - Checks passwords with a policy that is **on by default**: at least 12
   characters, with lowercase, uppercase, a number and a special character. You
   can change it for each row. You can also generate a password that fits the
@@ -224,6 +237,9 @@ All answers use the same shape:
 | PUT, PATCH | `/api/credentials/<id>/` | edit a row |
 | DELETE | `/api/credentials/<id>/` | delete a row |
 | GET | `/api/credentials/<id>/secret/` | decrypt the password, add the QR code |
+| GET | `/api/credentials/<id>/qr/<field>/` | QR code for one field: password, email, username, phone or recovery_email |
+| GET | `/api/authenticators/` | list authenticator names, with optional `search` |
+| POST | `/api/authenticators/` | add an authenticator name; returns the existing one if the name matches |
 | POST | `/api/passwords/generate/` | make a password that fits a policy |
 | POST | `/api/passwords/validate/` | check a password against a policy |
 
@@ -317,8 +333,9 @@ npm run build
   permissions narrow. On Linux, `createkey` writes the key with mode `600`.
 - The password travels to the browser in plain text inside the JSON answer on
   reveal. Use HTTPS in front of the app before you use it over a network.
-- The QR code also holds the plain password. Do not show it on a shared screen
-  and do not save screenshots of it.
+- Each QR code holds the plain value of one field (password, email, username or
+  phone). It stays hidden until you press its QR code icon. Do not show it on a
+  shared screen and do not save screenshots of it.
 - SQLite is a single file. Stop the server before you copy it.
 - Set `DJANGO_DEBUG=false` on a server. Debug pages show settings and stack
   traces.
