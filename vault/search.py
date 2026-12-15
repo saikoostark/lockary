@@ -83,7 +83,7 @@ def search_queryset(filters: dict, combine: str = "and"):
         if value:
             clauses.append(Q(**{f"{field}__icontains": value}))
 
-    queryset = Credential.objects.select_related("target")
+    queryset = Credential.objects.select_related("target", "authenticator")
     if not clauses:
         return queryset
 
@@ -94,7 +94,7 @@ def search_queryset(filters: dict, combine: str = "and"):
 
 
 def _search_blocks(blocks):
-    queryset = Credential.objects.select_related("target")
+    queryset = Credential.objects.select_related("target", "authenticator")
     combined: Q | None = None
 
     for block in blocks:
@@ -114,7 +114,7 @@ def _search_blocks(blocks):
 
 
 def _search_tree(root):
-    queryset = Credential.objects.select_related("target")
+    queryset = Credential.objects.select_related("target", "authenticator")
     combined = _node_q(root, depth=0, count=[0])
     if combined is None:
         return queryset

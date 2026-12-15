@@ -4,8 +4,8 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase
 
 from vault.exceptions import NotFoundError, ValidationError
-from vault.models import Credential, Target, TargetKind
-from vault.services import CredentialService
+from vault.models import Authenticator, Credential, Target, TargetKind
+from vault.services import AuthenticatorService, CredentialService
 from vault.tests.base import KeyFileTestCase
 
 
@@ -21,6 +21,22 @@ class TargetModelTestCase(TestCase):
         Target.objects.create(kind=TargetKind.DOMAIN, value="telegram.org")
         Target.objects.create(kind=TargetKind.PACKAGE, value="telegram.org")
         self.assertEqual(Target.objects.filter(value="telegram.org").count(), 2)
+
+
+class AuthenticatorServiceTestCase(TestCase):
+    def test_get_or_create_ignores_case_and_spaces(self):
+        first, created = AuthenticatorService.get_or_create("  Authy ")
+        self.assertTrue(created)
+        self.assertEqual(first.name, "Authy")
+
+        second, created = AuthenticatorService.get_or_create("authy")
+        self.assertFalse(created)
+        self.assertEqual(second.pk, first.pk)
+        self.assertEqual(Authenticator.objects.count(), 1)
+
+    def test_empty_name_is_rejected(self):
+        with self.assertRaises(ValidationError):
+            AuthenticatorService.get_or_create("   ")
 
 
 class CredentialServiceTestCase(KeyFileTestCase):
@@ -90,6 +106,29 @@ class CredentialServiceTestCase(KeyFileTestCase):
         credential = CredentialService.create(self.valid_data())
         updated = CredentialService.update(credential, {"email": "new@example.com"})
         self.assertEqual(updated.email, "new@example.com")
+
+    def test_recovery_email_and_authenticator(self):
+        credential = CredentialService.create(
+            self.valid_data(
+                recovery_email="backup@example.com", authenticator="Authy"
+            )
+        )
+        self.assertEqual(credential.recovery_email, "backup@example.com")
+        self.assertEqual(credential.authenticator.name, "Authy")
+
+        updated = CredentialService.update(
+            credential, {"recovery_email": "", "authenticator": ""}
+        )
+        self.assertEqual(updated.recovery_email, "")
+        self.assertIsNone(updated.authenticator)
+
+        result = CredentialService.qr_code(
+            CredentialService.update(
+                credential, {"recovery_email": "backup@example.com"}
+            ).pk,
+            "recovery_email",
+        )
+        self.assertEqual(result["field"], "recovery_email")
 
     def test_update_rejects_empty_identity(self):
         credential = CredentialService.create(self.valid_data())

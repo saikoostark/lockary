@@ -41,6 +41,33 @@ class Target(models.Model):
         return f"{self.kind}:{self.value}"
 
 
+class Authenticator(models.Model):
+    """The name of an authenticator app, for example "Authy".
+
+    Names are unique, ignoring case. A credential points to one name.
+    """
+
+    name = models.CharField(max_length=120)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["name"]
+        constraints = [
+            models.UniqueConstraint(
+                Lower("name"),
+                name="uniq_authenticator_name",
+            )
+        ]
+
+    def save(self, *args, **kwargs):
+        self.name = (self.name or "").strip()
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.name
+
+
 class Credential(models.Model):
     """One login. A site can share email, username and phone in the same row."""
 
@@ -51,6 +78,14 @@ class Credential(models.Model):
     email = models.CharField(max_length=254, blank=True, default="")
     username = models.CharField(max_length=150, blank=True, default="")
     phone = models.CharField(max_length=32, blank=True, default="")
+    recovery_email = models.CharField(max_length=254, blank=True, default="")
+    authenticator = models.ForeignKey(
+        Authenticator,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="credentials",
+    )
     password_cipher = models.TextField()
     password_policy = models.JSONField(default=default_policy)
     created_at = models.DateTimeField(auto_now_add=True)

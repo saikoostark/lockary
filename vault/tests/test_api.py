@@ -366,6 +366,117 @@ class ApiTestCase(KeyFileTestCase, APITestCase):
         response = self.client.post(f"{BASE}/credentials/{created['id']}/secret/")
         self.assertEqual(response.status_code, 405)
 
+    def test_qr_route_for_each_field(self):
+        created = self.create(
+            email="me@example.com", username="johndoe", phone="+15551234567"
+        )
+        for field in ("password", "email", "username", "phone"):
+            response = self.client.get(
+                f"{BASE}/credentials/{created['id']}/qr/{field}/"
+            )
+            self.assertEqual(response.status_code, 200, field)
+            data = response.json()["data"]
+            self.assertEqual(data["field"], field)
+            self.assertTrue(data["qr_code"].startswith("data:image/png;base64,"))
+
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/qr/unknown/")
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json()["error"]["code"], "validation_error")
+
+        empty = self.create(target="empty.com", email="", username="onlyuser", phone="")
+        response = self.client.get(f"{BASE}/credentials/{empty['id']}/qr/email/")
+        self.assertEqual(response.status_code, 400)
+
+        response = self.client.get(f"{BASE}/credentials/999999/qr/email/")
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.delete(f"{BASE}/credentials/{created['id']}/qr/email/")
+        self.assertEqual(response.status_code, 405)
+
+    def test_recovery_email_is_stored_masked_in_dialog_and_has_qr(self):
+        created = self.create(recovery_email="backup@example.com")
+        self.assertEqual(created["recovery_email"], "backup@example.com")
+
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"recovery_email": "other@example.com"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["recovery_email"], "other@example.com")
+
+        response = self.client.get(
+            f"{BASE}/credentials/{created['id']}/qr/recovery_email/"
+        )
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(data["field"], "recovery_email")
+        self.assertTrue(data["qr_code"].startswith("data:image/png;base64,"))
+
+        empty = self.create(target="norecovery.com", email="me@example.com")
+        self.assertEqual(empty["recovery_email"], "")
+        response = self.client.get(
+            f"{BASE}/credentials/{empty['id']}/qr/recovery_email/"
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_authenticator_list_and_create(self):
+        response = self.client.get(f"{BASE}/authenticators/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["items"], [])
+
+        response = self.client.post(
+            f"{BASE}/authenticators/", {"name": "Authy"}, format="json"
+        )
+        self.assertEqual(response.status_code, 201, response.content)
+        created = response.json()["data"]
+        self.assertEqual(created["name"], "Authy")
+
+        response = self.client.post(
+            f"{BASE}/authenticators/", {"name": "  authy "}, format="json"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["id"], created["id"])
+
+        self.client.post(
+            f"{BASE}/authenticators/", {"name": "Google Authenticator"}, format="json"
+        )
+        response = self.client.get(f"{BASE}/authenticators/?search=auth")
+        names = [item["name"] for item in response.json()["data"]["items"]]
+        self.assertEqual(names, ["Authy", "Google Authenticator"])
+
+        response = self.client.post(
+            f"{BASE}/authenticators/", {"name": "  "}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("name", response.json()["error"]["details"])
+
+        response = self.client.delete(f"{BASE}/authenticators/")
+        self.assertEqual(response.status_code, 405)
+
+    def test_credential_with_authenticator(self):
+        created = self.create(authenticator="Authy")
+        self.assertEqual(created["authenticator"], "Authy")
+
+        response = self.create(target="other.com", authenticator="authy")
+        self.assertEqual(response["authenticator"], "Authy")
+
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"authenticator": "Microsoft Authenticator"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["authenticator"], "Microsoft Authenticator")
+
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"authenticator": ""},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["data"]["authenticator"], "")
+
     def test_delete(self):
         created = self.create()
         response = self.client.delete(f"{BASE}/credentials/{created['id']}/")

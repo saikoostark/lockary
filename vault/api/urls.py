@@ -14,6 +14,16 @@ urlpatterns = [
         views.credential_secret,
         name="credential-secret",
     ),
+    path(
+        "credentials/<int:credential_id>/qr/<str:field>/",
+        views.credential_qr,
+        name="credential-qr",
+    ),
+    path(
+        "authenticators/",
+        views.authenticator_collection,
+        name="authenticator-collection",
+    ),
     path("passwords/generate/", views.password_generate, name="password-generate"),
     path("passwords/validate/", views.password_validate, name="password-validate"),
 ]

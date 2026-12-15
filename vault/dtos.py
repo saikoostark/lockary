@@ -15,6 +15,13 @@ def target_dto(target) -> dict:
     }
 
 
+def authenticator_dto(authenticator) -> dict:
+    return {
+        "id": authenticator.id,
+        "name": authenticator.name,
+    }
+
+
 def credential_dto(credential: Credential) -> dict:
     """Public DTO. It never contains the password or its ciphertext."""
     return {
@@ -24,6 +31,10 @@ def credential_dto(credential: Credential) -> dict:
         "email": credential.email,
         "username": credential.username,
         "phone": credential.phone,
+        "recovery_email": credential.recovery_email,
+        "authenticator": (
+            credential.authenticator.name if credential.authenticator else ""
+        ),
         "has_password": bool(credential.password_cipher),
         "password_policy": credential.password_policy,
         "created_at": _iso(credential.created_at),

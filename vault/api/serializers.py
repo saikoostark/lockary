@@ -35,6 +35,12 @@ class CredentialCreateSerializer(serializers.Serializer):
     email = serializers.CharField(max_length=254, required=False, allow_blank=True, default="")
     username = serializers.CharField(max_length=150, required=False, allow_blank=True, default="")
     phone = serializers.CharField(max_length=32, required=False, allow_blank=True, default="")
+    recovery_email = serializers.CharField(
+        max_length=254, required=False, allow_blank=True, default=""
+    )
+    authenticator = serializers.CharField(
+        max_length=120, required=False, allow_blank=True, default=""
+    )
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
     policy = PolicySerializer(required=False)
@@ -76,6 +82,8 @@ class CredentialUpdateSerializer(serializers.Serializer):
     email = serializers.CharField(max_length=254, required=False, allow_blank=True)
     username = serializers.CharField(max_length=150, required=False, allow_blank=True)
     phone = serializers.CharField(max_length=32, required=False, allow_blank=True)
+    recovery_email = serializers.CharField(max_length=254, required=False, allow_blank=True)
+    authenticator = serializers.CharField(max_length=120, required=False, allow_blank=True)
     password = serializers.CharField(
         write_only=True, required=False, allow_blank=True, trim_whitespace=False
     )
@@ -107,6 +115,16 @@ class CredentialUpdateSerializer(serializers.Serializer):
         if "target" in data:
             data["target_value"] = data.pop("target")
         return data
+
+
+class AuthenticatorSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=120)
+
+    def validate_name(self, value):
+        name = value.strip()
+        if not name:
+            raise serializers.ValidationError("An authenticator name is required.")
+        return name
 
 
 class SearchBlockSerializer(serializers.Serializer):

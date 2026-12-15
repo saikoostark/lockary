@@ -18,24 +18,30 @@ from vault.exceptions import (
     NotFoundError,
     ValidationError,
 )
-from vault.models import Credential, Target, TargetKind
+from vault.models import Authenticator, Credential, Target, TargetKind
 from vault.pagination import paginate
 from vault.passwords import check_password, normalize_policy
 from vault.qr import text_qr_data_url
 from vault.search import apply_ordering, search_queryset
+
+QR_FIELDS = ("password", "email", "username", "phone", "recovery_email")
 
 
 class CredentialService:
     @staticmethod
     def get(credential_id: int) -> Credential:
         try:
-            return Credential.objects.select_related("target").get(pk=credential_id)
+            return Credential.objects.select_related("target", "authenticator").get(
+                pk=credential_id
+            )
         except Credential.DoesNotExist as exc:
             raise NotFoundError(f"Credential {credential_id} was not found.") from exc
 
     @staticmethod
     def list(page: int = 1, page_size: int | None = None, ordering: str | None = None) -> dict:
-        queryset = apply_ordering(Credential.objects.select_related("target"), ordering)
+        queryset = apply_ordering(
+            Credential.objects.select_related("target", "authenticator"), ordering
+        )
         items, pagination = paginate(queryset, page, page_size)
         return page_dto(items, pagination)
 
@@ -112,6 +118,8 @@ class CredentialService:
         return Credential.objects.create(
             target=target,
             label=(data.get("label") or "").strip(),
+            recovery_email=(data.get("recovery_email") or "").strip(),
+            authenticator=_get_or_create_authenticator(data.get("authenticator")),
             password_cipher=cipher,
             password_policy=policy,
             **identity,
@@ -130,10 +138,16 @@ class CredentialService:
             credential.target = _get_or_create_target(kind, target_value)
             changed.append("target")
 
-        for field in ("label", "email", "username", "phone"):
+        for field in ("label", "email", "username", "phone", "recovery_email"):
             if field in data and data[field] is not None:
                 setattr(credential, field, str(data[field]).strip())
                 changed.append(field)
+
+        if "authenticator" in data and data["authenticator"] is not None:
+            credential.authenticator = _get_or_create_authenticator(
+                data["authenticator"]
+            )
+            changed.append("authenticator")
 
         identity_values = (
             credential.email.strip(),
@@ -176,20 +190,29 @@ class CredentialService:
     @staticmethod
     def reveal(credential_id: int) -> dict:
         credential = CredentialService.get(credential_id)
-        try:
-            password = crypto.decrypt(credential.password_cipher)
-        except crypto.KeyFileError as exc:
-            raise KeyUnavailableError(str(exc)) from exc
-        except crypto.DecryptionError as exc:
-            raise DomainError(
-                str(exc),
-                code="decryption_failed",
-                status_code=500,
-            ) from exc
+        password = _decrypt_password(credential)
 
         credential.last_accessed_at = timezone.now()
         credential.save(update_fields=["last_accessed_at", "updated_at"])
         return secret_dto(credential, password, text_qr_data_url(password))
+
+    @staticmethod
+    def qr_code(credential_id: int, field: str) -> dict:
+        field = (field or "").strip().lower()
+        if field not in QR_FIELDS:
+            raise ValidationError(
+                "Field must be one of: password, email, username, phone.",
+                details={"field": ["Field must be one of: password, email, username, phone."]},
+            )
+        credential = CredentialService.get(credential_id)
+        if field == "password":
+            value = _decrypt_password(credential)
+        else:
+            value = (getattr(credential, field) or "").strip()
+        if not value:
+            message = f"{field.capitalize()} is empty for this credential."
+            raise ValidationError(message, details={"field": [message]})
+        return {"field": field, "qr_code": text_qr_data_url(value)}
 
     @staticmethod
     def check_duplicate_warning(
@@ -207,6 +230,50 @@ class CredentialService:
             "has_matches": bool(matches),
             "matches": [credential_dto(item) for item in matches],
         }
+
+
+def _decrypt_password(credential: Credential) -> str:
+    try:
+        return crypto.decrypt(credential.password_cipher)
+    except crypto.KeyFileError as exc:
+        raise KeyUnavailableError(str(exc)) from exc
+    except crypto.DecryptionError as exc:
+        raise DomainError(
+            str(exc),
+            code="decryption_failed",
+            status_code=500,
+        ) from exc
+
+
+class AuthenticatorService:
+    @staticmethod
+    def list(search: str = "") -> list[Authenticator]:
+        queryset = Authenticator.objects.all()
+        search = (search or "").strip()
+        if search:
+            queryset = queryset.filter(name__icontains=search)
+        return list(queryset.order_by("name"))
+
+    @staticmethod
+    def get_or_create(name: str | None) -> tuple[Authenticator, bool]:
+        name = (name or "").strip()
+        if not name:
+            raise ValidationError(
+                "An authenticator name is required.",
+                details={"name": ["An authenticator name is required."]},
+            )
+        existing = Authenticator.objects.filter(name__iexact=name).first()
+        if existing:
+            return existing, False
+        return Authenticator.objects.create(name=name), True
+
+
+def _get_or_create_authenticator(name: str | None) -> Authenticator | None:
+    name = (name or "").strip()
+    if not name:
+        return None
+    authenticator, _ = AuthenticatorService.get_or_create(name)
+    return authenticator
 
 
 def _get_or_create_target(kind: str | None, value: str | None) -> Target:

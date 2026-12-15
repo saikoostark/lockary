@@ -6,6 +6,7 @@ from rest_framework.decorators import api_view
 from vault import crypto
 from vault.api.exceptions import success_response
 from vault.api.serializers import (
+    AuthenticatorSerializer,
     CredentialCreateSerializer,
     CredentialUpdateSerializer,
     DuplicateQuerySerializer,
@@ -13,7 +14,7 @@ from vault.api.serializers import (
     SearchSerializer,
     ValidatePasswordSerializer,
 )
-from vault.dtos import credential_dto
+from vault.dtos import authenticator_dto, credential_dto
 from vault.exceptions import ValidationError
 from vault.models import TargetKind
 from vault.passwords import (
@@ -24,7 +25,7 @@ from vault.passwords import (
     generate_password,
     normalize_policy,
 )
-from vault.services import CredentialService
+from vault.services import AuthenticatorService, CredentialService
 
 
 @api_view(["GET"])
@@ -91,6 +92,28 @@ def credential_detail(request, credential_id: int):
 @api_view(["GET"])
 def credential_secret(request, credential_id: int):
     return success_response(CredentialService.reveal(credential_id))
+
+
+@api_view(["GET"])
+def credential_qr(request, credential_id: int, field: str):
+    return success_response(CredentialService.qr_code(credential_id, field))
+
+
+@api_view(["GET", "POST"])
+def authenticator_collection(request):
+    if request.method == "GET":
+        items = AuthenticatorService.list(request.query_params.get("search", ""))
+        return success_response({"items": [authenticator_dto(item) for item in items]})
+
+    serializer = AuthenticatorSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    authenticator, created = AuthenticatorService.get_or_create(
+        serializer.validated_data["name"]
+    )
+    return success_response(
+        authenticator_dto(authenticator),
+        status.HTTP_201_CREATED if created else status.HTTP_200_OK,
+    )
 
 
 @api_view(["POST"])
