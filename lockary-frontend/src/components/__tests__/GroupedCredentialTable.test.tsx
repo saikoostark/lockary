@@ -97,6 +97,23 @@ describe('GroupedCredentialTable', () => {
     expect(loadTargetCredentials).toHaveBeenCalledTimes(1)
   })
 
+  it('opens and closes a target when the whole row is clicked', async () => {
+    const user = userEvent.setup()
+    const loadTargetCredentials = vi.fn().mockResolvedValue([makeCredential()])
+    setup({ loadTargetCredentials })
+
+    await user.click(screen.getByText('com.whatsapp'))
+    expect(loadTargetCredentials).toHaveBeenCalledWith(3)
+    expect(await screen.findByText('m***e@ex*****.co*')).toBeInTheDocument()
+
+    await user.click(screen.getByText('2 entries'))
+    expect(screen.queryByText('m***e@ex*****.co*')).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Expand com.whatsapp' }))
+    expect(await screen.findByText('m***e@ex*****.co*')).toBeInTheDocument()
+    expect(loadTargetCredentials).toHaveBeenCalledTimes(1)
+  })
+
   it('calls the row actions on an expanded credential', async () => {
     const user = userEvent.setup()
     const credential = makeCredential()

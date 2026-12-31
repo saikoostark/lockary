@@ -266,12 +266,19 @@ export default function GroupedCredentialTable({
                   const isEntryLoading = !entry || entry.loading
                   return (
                     <Fragment key={group.target.id}>
-                      <TableRow hover>
+                      <TableRow
+                        hover
+                        onClick={() => toggleGroup(group.target.id)}
+                        sx={{ cursor: 'pointer' }}
+                      >
                         <TableCell>
                           <Stack direction="row" spacing={1} alignItems="center">
                             <IconButton
                               size="small"
-                              onClick={() => toggleGroup(group.target.id)}
+                              onClick={(event) => {
+                                event.stopPropagation()
+                                toggleGroup(group.target.id)
+                              }}
                               aria-label={`${isOpen ? 'Collapse' : 'Expand'} ${group.target.value}`}
                               aria-expanded={isOpen}
                             >
