@@ -57,3 +57,15 @@ def page_dto(items: list, pagination: dict) -> dict:
         "items": [credential_dto(item) for item in items],
         "pagination": pagination,
     }
+
+
+def credential_group_dto(row: dict) -> dict:
+    return {
+        "target": {
+            "id": row["target_id"],
+            "kind": row["target__kind"],
+            "value": row["target__value"],
+        },
+        "credential_count": row["credential_count"],
+        "latest_created_at": _iso(row["latest_created_at"]),
+    }

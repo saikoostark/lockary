@@ -15,6 +15,7 @@ import type {
   SearchQuery,
   Secret,
   SecretField,
+  TargetGroupPage,
 } from '../types'
 
 const BASE = (import.meta.env.VITE_API_BASE as string | undefined) || '/api'
@@ -88,6 +89,13 @@ export const api = {
     }),
   searchCredentials: (query: SearchQuery) =>
     request<CredentialPage>('/credentials/search/', { method: 'POST', body: query }),
+  groupedCredentials: (query: SearchQuery) =>
+    request<TargetGroupPage>('/credentials/grouped/', { method: 'POST', body: query }),
+  targetCredentials: (targetId: number, query: SearchQuery) =>
+    request<CredentialPage>(`/credentials/target/${targetId}/`, {
+      method: 'POST',
+      body: query,
+    }),
   getCredential: (id: number) => request<Credential>(`/credentials/${id}/`),
   createCredential: (data: CredentialPayload) =>
     request<Credential>('/credentials/', { method: 'POST', body: data }),

@@ -131,6 +131,36 @@ def credential_search(request):
     return success_response(result)
 
 
+@api_view(["POST"])
+def credential_grouped(request):
+    serializer = SearchSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    result = CredentialService.grouped(
+        filters=data,
+        combine=data["combine"],
+        page=data["page"],
+        page_size=data["page_size"],
+    )
+    return success_response(result)
+
+
+@api_view(["POST"])
+def credential_by_target(request, target_id: int):
+    serializer = SearchSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    data = serializer.validated_data
+    result = CredentialService.by_target(
+        target_id=target_id,
+        filters=data,
+        combine=data["combine"],
+        page=data["page"],
+        page_size=data["page_size"],
+        ordering=data["ordering"],
+    )
+    return success_response(result)
+
+
 @api_view(["GET"])
 def credential_duplicates(request):
     serializer = DuplicateQuerySerializer(data=request.query_params)

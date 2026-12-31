@@ -80,7 +80,7 @@ function SiteCell({ credential }: { credential: Credential }) {
   )
 }
 
-function IdentityCell({ credential }: { credential: Credential }) {
+export function IdentityCell({ credential }: { credential: Credential }) {
   const rows: [string, string][] = (
     [
       ['Email', maskField('email', credential.email)],
@@ -108,6 +108,51 @@ function IdentityCell({ credential }: { credential: Credential }) {
         </Typography>
       ))}
     </Stack>
+  )
+}
+
+export function CredentialActions({
+  credential,
+  onShow,
+  onEdit,
+  onDelete,
+}: {
+  credential: Credential
+  onShow: (credential: Credential) => void
+  onEdit: (credential: Credential) => void
+  onDelete: (credential: Credential) => void
+}) {
+  return (
+    <>
+      <Tooltip title="Show password">
+        <IconButton
+          size="small"
+          onClick={() => onShow(credential)}
+          aria-label="Show password"
+        >
+          <VisibilityOutlinedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Edit">
+        <IconButton
+          size="small"
+          onClick={() => onEdit(credential)}
+          aria-label="Edit credential"
+        >
+          <EditOutlinedIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+      <Tooltip title="Delete">
+        <IconButton
+          size="small"
+          color="error"
+          onClick={() => onDelete(credential)}
+          aria-label="Delete credential"
+        >
+          <DeleteOutlineIcon fontSize="small" />
+        </IconButton>
+      </Tooltip>
+    </>
   )
 }
 
@@ -210,34 +255,12 @@ export default function CredentialTable({
                     {formatDate(credential.last_accessed_at)}
                   </TableCell>
                   <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
-                    <Tooltip title="Show password">
-                      <IconButton
-                        size="small"
-                        onClick={() => onShow(credential)}
-                        aria-label="Show password"
-                      >
-                        <VisibilityOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Edit">
-                      <IconButton
-                        size="small"
-                        onClick={() => onEdit(credential)}
-                        aria-label="Edit credential"
-                      >
-                        <EditOutlinedIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
-                    <Tooltip title="Delete">
-                      <IconButton
-                        size="small"
-                        color="error"
-                        onClick={() => onDelete(credential)}
-                        aria-label="Delete credential"
-                      >
-                        <DeleteOutlineIcon fontSize="small" />
-                      </IconButton>
-                    </Tooltip>
+                    <CredentialActions
+                      credential={credential}
+                      onShow={onShow}
+                      onEdit={onEdit}
+                      onDelete={onDelete}
+                    />
                   </TableCell>
                 </TableRow>
               ))

@@ -13,6 +13,8 @@ import {
   IconButton,
   Snackbar,
   Stack,
+  ToggleButton,
+  ToggleButtonGroup,
   Toolbar,
   Tooltip,
   Typography,
@@ -25,6 +27,7 @@ import CredentialFormDialog from './components/CredentialFormDialog'
 import CredentialTable from './components/CredentialTable'
 import DeleteDialog from './components/DeleteDialog'
 import DuplicateDialog from './components/DuplicateDialog'
+import GroupedCredentialTable from './components/GroupedCredentialTable'
 import SearchPanel from './components/SearchPanel'
 import SecretDialog from './components/SecretDialog'
 import { buildTheme } from './theme'
@@ -34,6 +37,8 @@ import type {
   CredentialPayload,
   FilterGroup,
   Mode,
+  SearchQuery,
+  TargetGroupPage,
 } from './types'
 import {
   EMPTY_PAGINATION,
@@ -50,10 +55,16 @@ interface Snack {
   severity: Severity
 }
 
+type ViewMode = 'scattered' | 'grouped'
+
 function initialMode(): Mode {
   const stored = window.localStorage.getItem('lockary-theme')
   // Light is the default. Only a stored value changes it.
   return stored === 'dark' ? 'dark' : 'light'
+}
+
+function initialView(): ViewMode {
+  return window.localStorage.getItem('lockary-view') === 'scattered' ? 'scattered' : 'grouped'
 }
 
 export default function App() {
@@ -68,6 +79,12 @@ export default function App() {
   const [result, setResult] = useState<CredentialPage>({
     items: [],
     pagination: EMPTY_PAGINATION,
+  })
+  const [viewMode, setViewMode] = useState<ViewMode>(initialView)
+  const [groupsResult, setGroupsResult] = useState<TargetGroupPage>({
+    groups: [],
+    pagination: EMPTY_PAGINATION,
+    total_credentials: 0,
   })
   const [loading, setLoading] = useState(true)
   const [loadError, setLoadError] = useState('')
@@ -111,35 +128,78 @@ export default function App() {
     setLoadError('')
     try {
       const groups = toSearchNode(appliedFilter)
-      const data = groups
-        ? await api.searchCredentials({ groups, ordering, page, page_size: pageSize })
-        : await api.listCredentials({ page, page_size: pageSize })
-      setResult(data)
+      if (viewMode === 'grouped') {
+        const query: SearchQuery = {
+          ...(groups ? { groups } : {}),
+          ordering,
+          page,
+          page_size: pageSize,
+        }
+        const data = await api.groupedCredentials(query)
+        setGroupsResult(data)
+      } else {
+        const data = groups
+          ? await api.searchCredentials({ groups, ordering, page, page_size: pageSize })
+          : await api.listCredentials({ page, page_size: pageSize })
+        setResult(data)
+      }
     } catch (error) {
       setLoadError(error instanceof Error ? error.message : 'Cannot load your vault.')
       // Keep the rows that are already on the screen, so the page does not jump.
-      setResult((previous) =>
-        previous.items.length > 0
-          ? previous
-          : {
-              items: [],
-              pagination: { ...EMPTY_PAGINATION, page, page_size: pageSize },
-            },
-      )
+      if (viewMode === 'grouped') {
+        setGroupsResult((previous) =>
+          previous.groups.length > 0
+            ? previous
+            : {
+                groups: [],
+                pagination: { ...EMPTY_PAGINATION, page, page_size: pageSize },
+                total_credentials: 0,
+              },
+        )
+      } else {
+        setResult((previous) =>
+          previous.items.length > 0
+            ? previous
+            : {
+                items: [],
+                pagination: { ...EMPTY_PAGINATION, page, page_size: pageSize },
+              },
+        )
+      }
     } finally {
       setLoading(false)
     }
-  }, [appliedFilter, ordering, page, pageSize])
+  }, [appliedFilter, ordering, page, pageSize, viewMode])
 
   useEffect(() => {
     load()
   }, [load])
 
   useEffect(() => {
-    if (!loading && result.pagination.total > 0 && result.items.length === 0 && page > 1) {
+    if (loading || page <= 1) return
+    if (viewMode === 'grouped') {
+      if (groupsResult.pagination.total > 0 && groupsResult.groups.length === 0) {
+        setPage((current) => Math.max(1, current - 1))
+      }
+    } else if (result.pagination.total > 0 && result.items.length === 0) {
       setPage((current) => Math.max(1, current - 1))
     }
-  }, [loading, result, page])
+  }, [loading, viewMode, result, groupsResult, page])
+
+  const loadTargetCredentials = useCallback(
+    async (targetId: number) => {
+      const groups = toSearchNode(appliedFilter)
+      const query: SearchQuery = {
+        ...(groups ? { groups } : {}),
+        ordering,
+        page: 1,
+        page_size: 100,
+      }
+      const data = await api.targetCredentials(targetId, query)
+      return data.items
+    },
+    [appliedFilter, ordering],
+  )
 
   const persist = useCallback(
     async (payload: CredentialPayload) => {
@@ -310,7 +370,11 @@ export default function App() {
                 Passwords stay encrypted in the database. You see one only when you ask for it.
               </Typography>
               <Chip
-                label={`${result.pagination.total} saved`}
+                label={`${
+                  viewMode === 'grouped'
+                    ? groupsResult.total_credentials
+                    : result.pagination.total
+                } saved`}
                 variant="outlined"
                 sx={{ alignSelf: { xs: 'flex-start', sm: 'center' } }}
               />
@@ -340,29 +404,78 @@ export default function App() {
 
             {loadError ? <Alert severity="error">{loadError}</Alert> : null}
 
-            <CredentialTable
-              credentials={result.items}
-              pagination={result.pagination}
-              loading={loading}
-              filtersActive={filtersActive}
-              page={page}
-              pageSize={pageSize}
-              onPageChange={setPage}
-              onPageSizeChange={(size) => {
-                setPageSize(size)
-                setPage(1)
-              }}
-              onShow={setSecretFor}
-              onEdit={(credential) => {
-                setEditing(credential)
-                setFormOpen(true)
-              }}
-              onDelete={setDeleteFor}
-              onAdd={() => {
-                setEditing(null)
-                setFormOpen(true)
-              }}
-            />
+            <Stack direction="row" justifyContent="flex-end">
+              <ToggleButtonGroup
+                size="small"
+                exclusive
+                value={viewMode}
+                onChange={(_, next: ViewMode | null) => {
+                  if (!next) return
+                  setViewMode(next)
+                  window.localStorage.setItem('lockary-view', next)
+                  setPage(1)
+                }}
+                aria-label="Table view"
+              >
+                <ToggleButton value="scattered" aria-label="Scattered view">
+                  Scattered
+                </ToggleButton>
+                <ToggleButton value="grouped" aria-label="Grouped by target view">
+                  Grouped by target
+                </ToggleButton>
+              </ToggleButtonGroup>
+            </Stack>
+
+            {viewMode === 'grouped' ? (
+              <GroupedCredentialTable
+                groups={groupsResult.groups}
+                pagination={groupsResult.pagination}
+                loading={loading}
+                filtersActive={filtersActive}
+                page={page}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size)
+                  setPage(1)
+                }}
+                onShow={setSecretFor}
+                onEdit={(credential) => {
+                  setEditing(credential)
+                  setFormOpen(true)
+                }}
+                onDelete={setDeleteFor}
+                onAdd={() => {
+                  setEditing(null)
+                  setFormOpen(true)
+                }}
+                loadTargetCredentials={loadTargetCredentials}
+              />
+            ) : (
+              <CredentialTable
+                credentials={result.items}
+                pagination={result.pagination}
+                loading={loading}
+                filtersActive={filtersActive}
+                page={page}
+                pageSize={pageSize}
+                onPageChange={setPage}
+                onPageSizeChange={(size) => {
+                  setPageSize(size)
+                  setPage(1)
+                }}
+                onShow={setSecretFor}
+                onEdit={(credential) => {
+                  setEditing(credential)
+                  setFormOpen(true)
+                }}
+                onDelete={setDeleteFor}
+                onAdd={() => {
+                  setEditing(null)
+                  setFormOpen(true)
+                }}
+              />
+            )}
           </Stack>
         </Container>
       </Box>
