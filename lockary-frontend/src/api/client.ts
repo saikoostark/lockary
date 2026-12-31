@@ -1,5 +1,6 @@
 import type {
   ApiErrorBody,
+  ApiTokenSecret,
   Authenticator,
   Credential,
   CredentialPage,
@@ -104,6 +105,7 @@ export const api = {
   deleteCredential: (id: number) =>
     request<{ deleted: boolean; id: number }>(`/credentials/${id}/`, { method: 'DELETE' }),
   revealSecret: (id: number) => request<Secret>(`/credentials/${id}/secret/`),
+  revealToken: (id: number) => request<ApiTokenSecret>(`/tokens/${id}/secret/`),
   fieldQr: (id: number, field: SecretField) =>
     request<FieldQr>(`/credentials/${id}/qr/${field}/`),
   listAuthenticators: (search = '') =>

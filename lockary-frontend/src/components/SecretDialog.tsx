@@ -59,6 +59,8 @@ export default function SecretDialog({ credential, open, onClose, onCopied }: Pr
   })
   const [visible, setVisible] = useState<Record<SecretField, boolean>>(EMPTY_VISIBLE)
   const [qrCodes, setQrCodes] = useState<Partial<Record<SecretField, string>>>({})
+  const [tokenVisible, setTokenVisible] = useState<Record<number, boolean>>({})
+  const [tokenQrCodes, setTokenQrCodes] = useState<Record<number, string>>({})
   const [qrError, setQrError] = useState('')
 
   useEffect(() => {
@@ -66,6 +68,8 @@ export default function SecretDialog({ credential, open, onClose, onCopied }: Pr
     let active = true
     setVisible(EMPTY_VISIBLE)
     setQrCodes({})
+    setTokenVisible({})
+    setTokenQrCodes({})
     setQrError('')
     setState({ loading: true, data: null, error: '' })
     api
@@ -261,6 +265,118 @@ export default function SecretDialog({ credential, open, onClose, onCopied }: Pr
                 </Box>
               )
             })}
+            {state.data.tokens.length > 0 ? (
+              <Box>
+                <Typography
+                  variant="overline"
+                  color="primary"
+                  sx={{ display: 'block', mb: 1 }}
+                >
+                  Tokens
+                </Typography>
+                <Stack spacing={2}>
+                  {state.data.tokens.map((token) => {
+                    const label = token.label || 'no-label'
+                    const shown = Boolean(tokenVisible[token.id])
+                    const shownQr = tokenQrCodes[token.id]
+                    return (
+                      <Box key={token.id}>
+                        <TextField
+                          label={label}
+                          value={token.token}
+                          fullWidth
+                          size="small"
+                          type={shown ? 'text' : 'password'}
+                          InputProps={{
+                            readOnly: true,
+                            sx: { fontFamily: MONO_FONT },
+                            endAdornment: (
+                              <InputAdornment position="end">
+                                <Tooltip title={shown ? 'Hide' : 'Show'}>
+                                  <IconButton
+                                    edge="end"
+                                    size="small"
+                                    onClick={() =>
+                                      setTokenVisible((current) => ({
+                                        ...current,
+                                        [token.id]: !current[token.id],
+                                      }))
+                                    }
+                                    aria-label={`${shown ? 'Hide' : 'Show'} token ${label}`}
+                                  >
+                                    {shown ? (
+                                      <VisibilityOffIcon fontSize="small" />
+                                    ) : (
+                                      <VisibilityIcon fontSize="small" />
+                                    )}
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="Copy">
+                                  <IconButton
+                                    edge="end"
+                                    size="small"
+                                    onClick={() => copy(`Token ${label}`, token.token)}
+                                    aria-label={`Copy token ${label}`}
+                                  >
+                                    <ContentCopyIcon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                                <Tooltip title="QR code">
+                                  <IconButton
+                                    edge="end"
+                                    size="small"
+                                    onClick={() =>
+                                      setTokenQrCodes((current) => {
+                                        const next = { ...current }
+                                        if (next[token.id]) delete next[token.id]
+                                        else next[token.id] = token.qr_code
+                                        return next
+                                      })
+                                    }
+                                    aria-label={
+                                      shownQr
+                                        ? `Hide QR code for token ${label}`
+                                        : `Show QR code for token ${label}`
+                                    }
+                                  >
+                                    <QrCode2Icon fontSize="small" />
+                                  </IconButton>
+                                </Tooltip>
+                              </InputAdornment>
+                            ),
+                          }}
+                        />
+                        {shownQr ? (
+                          <Stack spacing={1} alignItems="center" sx={{ mt: 1.5 }}>
+                            <Box
+                              component="img"
+                              src={shownQr}
+                              alt={`QR code with token ${label}`}
+                              sx={{
+                                width: 200,
+                                height: 200,
+                                bgcolor: 'white',
+                                borderRadius: 1.5,
+                                p: 1.5,
+                                border: '1px solid',
+                                borderColor: 'divider',
+                              }}
+                            />
+                            <Typography
+                              variant="caption"
+                              color="text.secondary"
+                              textAlign="center"
+                            >
+                              The QR code contains only this token.
+                            </Typography>
+                          </Stack>
+                        ) : null}
+                      </Box>
+                    )
+                  })}
+                </Stack>
+              </Box>
+            ) : null}
             {credential?.authenticator ? (
               <TextField
                 label="Authenticator"

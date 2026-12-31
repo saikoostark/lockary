@@ -21,6 +21,27 @@ export interface Target {
   value: string
 }
 
+export interface ApiToken {
+  id: number
+  label: string
+  has_token: boolean
+  created_at: string | null
+  updated_at: string | null
+}
+
+export interface ApiTokenInput {
+  id?: number
+  label: string
+  token: string
+}
+
+export interface ApiTokenSecret {
+  id: number
+  label: string
+  token: string
+  credential_id: number
+}
+
 export interface Credential {
   id: number
   target: Target
@@ -32,6 +53,8 @@ export interface Credential {
   authenticator: string
   has_password: boolean
   password_policy: PasswordPolicy
+  token_count: number
+  tokens: ApiToken[]
   created_at: string | null
   updated_at: string | null
   last_accessed_at: string | null
@@ -70,10 +93,18 @@ export interface Authenticator {
   name: string
 }
 
+export interface SecretToken {
+  id: number
+  label: string
+  token: string
+  qr_code: string
+}
+
 export interface Secret {
   id: number
   password: string
   qr_code: string
+  tokens: SecretToken[]
   last_accessed_at: string | null
 }
 
@@ -102,7 +133,7 @@ export interface PasswordCheck {
   errors: PasswordIssue[]
 }
 
-export type FilterField = 'target' | 'kind' | 'email' | 'username' | 'phone'
+export type FilterField = 'target' | 'kind' | 'email' | 'username' | 'phone' | 'tokens'
 
 export type Connector = 'and' | 'or'
 
@@ -138,6 +169,7 @@ export interface CredentialPayload {
   password?: string
   password_confirm?: string
   policy: PasswordPolicy
+  tokens?: ApiTokenInput[]
 }
 
 export interface PagedQuery {

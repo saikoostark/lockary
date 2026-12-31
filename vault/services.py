@@ -11,14 +11,20 @@ from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from vault import crypto
-from vault.dtos import credential_dto, credential_group_dto, page_dto, secret_dto
+from vault.dtos import (
+    credential_dto,
+    credential_group_dto,
+    page_dto,
+    secret_dto,
+    token_secret_dto,
+)
 from vault.exceptions import (
     DomainError,
     KeyUnavailableError,
     NotFoundError,
     ValidationError,
 )
-from vault.models import Authenticator, Credential, Target, TargetKind
+from vault.models import ApiToken, Authenticator, Credential, Target, TargetKind
 from vault.pagination import paginate
 from vault.passwords import check_password, normalize_policy
 from vault.qr import text_qr_data_url
@@ -31,8 +37,10 @@ class CredentialService:
     @staticmethod
     def get(credential_id: int) -> Credential:
         try:
-            return Credential.objects.select_related("target", "authenticator").get(
-                pk=credential_id
+            return (
+                Credential.objects.select_related("target", "authenticator")
+                .prefetch_related("tokens")
+                .get(pk=credential_id)
             )
         except Credential.DoesNotExist as exc:
             raise NotFoundError(f"Credential {credential_id} was not found.") from exc
@@ -40,7 +48,10 @@ class CredentialService:
     @staticmethod
     def list(page: int = 1, page_size: int | None = None, ordering: str | None = None) -> dict:
         queryset = apply_ordering(
-            Credential.objects.select_related("target", "authenticator"), ordering
+            Credential.objects.select_related("target", "authenticator").prefetch_related(
+                "tokens"
+            ),
+            ordering,
         )
         items, pagination = paginate(queryset, page, page_size)
         return page_dto(items, pagination)
@@ -161,7 +172,7 @@ class CredentialService:
         except crypto.KeyFileError as exc:
             raise KeyUnavailableError(str(exc)) from exc
 
-        return Credential.objects.create(
+        credential = Credential.objects.create(
             target=target,
             label=(data.get("label") or "").strip(),
             recovery_email=(data.get("recovery_email") or "").strip(),
@@ -170,6 +181,19 @@ class CredentialService:
             password_policy=policy,
             **identity,
         )
+        for item in data.get("tokens") or []:
+            token_value = item.get("token") or ""
+            if not token_value:
+                raise ValidationError(
+                    "A token string is required for each new token.",
+                    details={"tokens": ["A token string is required for each new token."]},
+                )
+            ApiToken.objects.create(
+                credential=credential,
+                label=(item.get("label") or "").strip(),
+                token_cipher=_encrypt_token(token_value),
+            )
+        return credential
 
     @staticmethod
     @transaction.atomic
@@ -227,6 +251,8 @@ class CredentialService:
 
         if changed:
             credential.save()
+        if "tokens" in data and data["tokens"] is not None:
+            _sync_tokens(credential, data["tokens"])
         return credential
 
     @staticmethod
@@ -240,7 +266,25 @@ class CredentialService:
 
         credential.last_accessed_at = timezone.now()
         credential.save(update_fields=["last_accessed_at", "updated_at"])
-        return secret_dto(credential, password, text_qr_data_url(password))
+        tokens = []
+        for token in credential.tokens.all():
+            try:
+                value = crypto.decrypt(token.token_cipher)
+            except crypto.KeyFileError as exc:
+                raise KeyUnavailableError(str(exc)) from exc
+            except crypto.DecryptionError as exc:
+                raise DomainError(
+                    str(exc), code="decryption_failed", status_code=500
+                ) from exc
+            tokens.append(
+                {
+                    "id": token.id,
+                    "label": token.label,
+                    "token": value,
+                    "qr_code": text_qr_data_url(value),
+                }
+            )
+        return secret_dto(credential, password, text_qr_data_url(password), tokens)
 
     @staticmethod
     def qr_code(credential_id: int, field: str) -> dict:
@@ -276,6 +320,72 @@ class CredentialService:
             "has_matches": bool(matches),
             "matches": [credential_dto(item) for item in matches],
         }
+
+
+def _encrypt_token(value: str) -> str:
+    try:
+        return crypto.encrypt(value)
+    except crypto.KeyFileError as exc:
+        raise KeyUnavailableError(str(exc)) from exc
+
+
+def _sync_tokens(credential: Credential, items: list[dict]) -> None:
+    """Add, update and delete the tokens of one credential.
+
+    An item without an id adds a token. An item with an id updates that token;
+    an empty token string keeps the saved value. A saved token that is not in
+    the list is deleted.
+    """
+    existing = {token.id: token for token in credential.tokens.all()}
+    kept_ids: list[int] = []
+    for item in items:
+        token_id = item.get("id")
+        token_value = item.get("token") or ""
+        if token_id is not None:
+            token = existing.get(token_id)
+            if token is None:
+                raise ValidationError(
+                    "This token does not belong to this credential.",
+                    details={"tokens": ["This token does not belong to this credential."]},
+                )
+            token.label = (item.get("label") or "").strip()
+            if token_value:
+                token.token_cipher = _encrypt_token(token_value)
+            token.save()
+            kept_ids.append(token.id)
+            continue
+        if not token_value:
+            raise ValidationError(
+                "A token string is required for each new token.",
+                details={"tokens": ["A token string is required for each new token."]},
+            )
+        created = ApiToken.objects.create(
+            credential=credential,
+            label=(item.get("label") or "").strip(),
+            token_cipher=_encrypt_token(token_value),
+        )
+        kept_ids.append(created.id)
+    credential.tokens.exclude(pk__in=kept_ids).delete()
+    if hasattr(credential, "_prefetched_objects_cache"):
+        credential._prefetched_objects_cache.pop("tokens", None)
+
+
+class TokenService:
+    @staticmethod
+    def reveal(token_id: int) -> dict:
+        try:
+            token = ApiToken.objects.get(pk=token_id)
+        except ApiToken.DoesNotExist as exc:
+            raise NotFoundError(f"Token {token_id} was not found.") from exc
+        try:
+            value = crypto.decrypt(token.token_cipher)
+        except crypto.KeyFileError as exc:
+            raise KeyUnavailableError(str(exc)) from exc
+        except crypto.DecryptionError as exc:
+            raise DomainError(
+                str(exc), code="decryption_failed", status_code=500
+            ) from exc
+        return token_secret_dto(token, value)
 
 
 def _decrypt_password(credential: Credential) -> str:

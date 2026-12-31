@@ -25,6 +25,7 @@ urlpatterns = [
         views.credential_qr,
         name="credential-qr",
     ),
+    path("tokens/<int:token_id>/secret/", views.token_secret, name="token-secret"),
     path(
         "authenticators/",
         views.authenticator_collection,

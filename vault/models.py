@@ -108,3 +108,25 @@ class Credential(models.Model):
     @property
     def identity_fields(self) -> list[str]:
         return [value for value in (self.email, self.username, self.phone) if value]
+
+
+class ApiToken(models.Model):
+    """An API token that belongs to one credential.
+
+    The token string is stored encrypted. The site comes from the credential.
+    """
+
+    credential = models.ForeignKey(
+        Credential, on_delete=models.CASCADE, related_name="tokens"
+    )
+    label = models.CharField(max_length=120, blank=True, default="")
+    token_cipher = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["credential", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.credential_id}:{self.label or self.pk}"

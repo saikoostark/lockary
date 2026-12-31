@@ -28,6 +28,14 @@ class PolicySerializer(serializers.Serializer):
     has_special = serializers.BooleanField(required=False)
 
 
+class TokenInputSerializer(serializers.Serializer):
+    id = serializers.IntegerField(required=False, min_value=1)
+    label = serializers.CharField(max_length=120, required=False, allow_blank=True, default="")
+    token = serializers.CharField(
+        required=False, allow_blank=True, trim_whitespace=False, default=""
+    )
+
+
 class CredentialCreateSerializer(serializers.Serializer):
     kind = serializers.ChoiceField(choices=TargetKind.choices)
     target = serializers.CharField(max_length=255)
@@ -44,6 +52,7 @@ class CredentialCreateSerializer(serializers.Serializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
     policy = PolicySerializer(required=False)
+    tokens = TokenInputSerializer(many=True, required=False, default=list)
 
     def validate(self, attrs):
         attrs["kind"] = attrs["kind"].strip()
@@ -91,6 +100,7 @@ class CredentialUpdateSerializer(serializers.Serializer):
         write_only=True, required=False, allow_blank=True, trim_whitespace=False
     )
     policy = PolicySerializer(required=False)
+    tokens = TokenInputSerializer(many=True, required=False)
 
     def validate(self, attrs):
         if "target" in attrs:
@@ -129,7 +139,7 @@ class AuthenticatorSerializer(serializers.Serializer):
 
 class SearchBlockSerializer(serializers.Serializer):
     field = serializers.ChoiceField(
-        choices=["target", "kind", "email", "username", "phone", "label"]
+        choices=["target", "kind", "email", "username", "phone", "label", "tokens"]
     )
     value = serializers.CharField(max_length=255, allow_blank=True, default="")
     connector = serializers.ChoiceField(choices=["and", "or"], required=False, default="and")
@@ -208,6 +218,7 @@ class SearchSerializer(serializers.Serializer):
     username = serializers.CharField(required=False, allow_blank=True, default="")
     phone = serializers.CharField(required=False, allow_blank=True, default="")
     label = serializers.CharField(required=False, allow_blank=True, default="")
+    tokens = serializers.CharField(required=False, allow_blank=True, default="any")
     combine = serializers.ChoiceField(choices=["and", "or"], required=False, default="and")
     ordering = serializers.CharField(required=False, allow_blank=True, default="-created_at")
     page = serializers.IntegerField(required=False, min_value=1, default=1)

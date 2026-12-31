@@ -5,7 +5,7 @@ import { describe, expect, it, vi } from 'vitest'
 
 import SearchPanel from '../SearchPanel'
 import type { FilterGroup } from '../../types'
-import { newCondition, newGroup } from '../../utils'
+import { newCondition, newGroup, toSearchNode } from '../../utils'
 
 function setup(initial: FilterGroup = newGroup()) {
   const onChange = vi.fn()
@@ -95,6 +95,21 @@ describe('SearchPanel', () => {
     const next = onChange.mock.calls.at(-1)?.[0] as FilterGroup
     expect(next.children).toHaveLength(1)
     expect(next.children[0].type).toBe('condition')
+  })
+
+  it('filters credentials by tokens', async () => {
+    const user = userEvent.setup()
+    const { onChange } = setup()
+
+    await user.click(screen.getByLabelText('Field'))
+    await user.click(await screen.findByRole('option', { name: 'API tokens' }))
+    expect(toSearchNode(onChange.mock.calls.at(-1)?.[0] as FilterGroup)).toBeNull()
+
+    await user.click(screen.getByLabelText('Tokens'))
+    await user.click(await screen.findByRole('option', { name: 'Has tokens' }))
+    expect(
+      toSearchNode(onChange.mock.calls.at(-1)?.[0] as FilterGroup),
+    ).toEqual({ type: 'condition', field: 'tokens', value: 'has' })
   })
 
   it('clears all conditions', async () => {

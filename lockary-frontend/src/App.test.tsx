@@ -18,6 +18,7 @@ vi.mock('./api/client', () => ({
     updateCredential: vi.fn(),
     deleteCredential: vi.fn(),
     revealSecret: vi.fn(),
+    revealToken: vi.fn(),
     checkDuplicates: vi.fn(),
     generatePassword: vi.fn(),
     listAuthenticators: vi.fn(),

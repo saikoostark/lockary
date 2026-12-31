@@ -19,6 +19,7 @@ const revealData = {
   id: 1,
   password: 'StrongPass123!',
   qr_code: 'data:image/png;base64,abc',
+  tokens: [],
   last_accessed_at: '2026-01-02T10:00:00Z',
 }
 
@@ -174,6 +175,59 @@ describe('SecretDialog', () => {
       'data:image/png;base64,recovery',
     )
     expect(mockedApi.fieldQr).toHaveBeenCalledWith(1, 'recovery_email')
+  })
+
+  it('lists tokens under Tokens with label fallback, show, copy and QR', async () => {
+    const user = userEvent.setup()
+    const writeText = vi.spyOn(navigator.clipboard, 'writeText')
+    const onCopied = vi.fn()
+    mockedApi.revealSecret.mockResolvedValue({
+      ...revealData,
+      tokens: [
+        {
+          id: 11,
+          label: 'CI',
+          token: 'ghp_secret',
+          qr_code: 'data:image/png;base64,tok1',
+        },
+        {
+          id: 12,
+          label: '',
+          token: 'ghp_nolabel',
+          qr_code: 'data:image/png;base64,tok2',
+        },
+      ],
+    })
+
+    render(
+      <SecretDialog
+        open
+        credential={makeCredential({ token_count: 2 })}
+        onClose={vi.fn()}
+        onCopied={onCopied}
+      />,
+    )
+
+    expect(await screen.findByText('Tokens')).toBeInTheDocument()
+    expect(screen.getByLabelText('CI')).toHaveAttribute('type', 'password')
+    expect(screen.getByLabelText('no-label')).toHaveAttribute('type', 'password')
+
+    await user.click(screen.getByRole('button', { name: 'Show token CI' }))
+    expect(screen.getByLabelText('CI')).toHaveAttribute('type', 'text')
+    expect(screen.getByLabelText('CI')).toHaveValue('ghp_secret')
+
+    await user.click(screen.getByRole('button', { name: 'Copy token CI' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('ghp_secret'))
+    expect(onCopied).toHaveBeenCalledWith('Token CI copied to the clipboard.')
+
+    await user.click(screen.getByRole('button', { name: 'Show QR code for token CI' }))
+    expect(await screen.findByAltText('QR code with token CI')).toHaveAttribute(
+      'src',
+      'data:image/png;base64,tok1',
+    )
+    await user.click(screen.getByRole('button', { name: 'Copy token no-label' }))
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('ghp_nolabel'))
+    expect(mockedApi.fieldQr).not.toHaveBeenCalled()
   })
 
   it('shows a load error', async () => {

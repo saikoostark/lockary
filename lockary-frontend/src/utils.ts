@@ -23,6 +23,7 @@ export const FIELD_LABELS: Record<FilterField, string> = {
   email: 'Email',
   username: 'Username',
   phone: 'Phone',
+  tokens: 'API tokens',
 }
 
 export const FIELD_PLACEHOLDERS: Record<FilterField, string> = {
@@ -31,6 +32,7 @@ export const FIELD_PLACEHOLDERS: Record<FilterField, string> = {
   email: 'me@gmail…',
   username: 'user name',
   phone: '0100…',
+  tokens: '',
 }
 
 let idCounter = 0
@@ -62,6 +64,7 @@ export function newGroup(children: FilterNode[] = [newCondition()]): FilterGroup
 export function toSearchNode(node: FilterNode): SearchNodeInput | null {
   if (node.type === 'condition') {
     const value = node.value.trim()
+    if (node.field === 'tokens' && (!value || value === 'any')) return null
     return value ? { type: 'condition', field: node.field, value } : null
   }
 

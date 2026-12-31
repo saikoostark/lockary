@@ -23,12 +23,13 @@ import type {
 } from '../types'
 import { FIELD_LABELS, FIELD_PLACEHOLDERS, newCondition, newGroup } from '../utils'
 
-const FIELDS: FilterField[] = ['target', 'kind', 'email', 'username', 'phone']
+const FIELDS: FilterField[] = ['target', 'kind', 'email', 'username', 'phone', 'tokens']
 
 const ORDERING_OPTIONS = [
   { value: '-created_at', label: 'Newest first' },
   { value: 'created_at', label: 'Oldest first' },
   { value: '-last_accessed_at', label: 'Last opened' },
+  { value: '-token_count', label: 'Most tokens' },
   { value: 'target', label: 'Site A–Z' },
 ]
 
@@ -113,7 +114,12 @@ function ConditionRow({
           onChange({
             ...condition,
             field: event.target.value as FilterField,
-            value: event.target.value === 'kind' ? 'domain' : '',
+            value:
+              event.target.value === 'kind'
+                ? 'domain'
+                : event.target.value === 'tokens'
+                  ? 'any'
+                  : '',
           })
         }
       >
@@ -134,6 +140,18 @@ function ConditionRow({
         >
           <MenuItem value="domain">Domain</MenuItem>
           <MenuItem value="package">Package</MenuItem>
+        </TextField>
+      ) : condition.field === 'tokens' ? (
+        <TextField
+          select
+          size="small"
+          label="Tokens"
+          value={condition.value || 'any'}
+          onChange={(event) => onChange({ ...condition, value: event.target.value })}
+        >
+          <MenuItem value="any">All</MenuItem>
+          <MenuItem value="has">Has tokens</MenuItem>
+          <MenuItem value="none">No tokens</MenuItem>
         </TextField>
       ) : (
         <TextField

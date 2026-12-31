@@ -25,7 +25,7 @@ from vault.passwords import (
     generate_password,
     normalize_policy,
 )
-from vault.services import AuthenticatorService, CredentialService
+from vault.services import AuthenticatorService, CredentialService, TokenService
 
 
 @api_view(["GET"])
@@ -92,6 +92,11 @@ def credential_detail(request, credential_id: int):
 @api_view(["GET"])
 def credential_secret(request, credential_id: int):
     return success_response(CredentialService.reveal(credential_id))
+
+
+@api_view(["GET"])
+def token_secret(request, token_id: int):
+    return success_response(TokenService.reveal(token_id))
 
 
 @api_view(["GET"])

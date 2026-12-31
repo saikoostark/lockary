@@ -613,6 +613,169 @@ class ApiTestCase(KeyFileTestCase, APITestCase):
         response = self.client.get(f"{BASE}/credentials/target/{target_id}/")
         self.assertEqual(response.status_code, 405)
 
+    def test_tokens_are_encrypted_and_managed_with_the_credential(self):
+        created = self.create(
+            tokens=[
+                {"label": "Read", "token": "tok_one_123"},
+                {"label": "Write", "token": "tok_two_456"},
+            ]
+        )
+        self.assertEqual(created["token_count"], 2)
+        self.assertEqual(len(created["tokens"]), 2)
+        self.assertNotIn("tok_one_123", json.dumps(created))
+        self.assertNotIn("token_cipher", json.dumps(created))
+        by_label = {item["label"]: item["id"] for item in created["tokens"]}
+        first_id = by_label["Read"]
+        second_id = by_label["Write"]
+
+        response = self.client.get(f"{BASE}/tokens/{first_id}/secret/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(data["token"], "tok_one_123")
+        self.assertEqual(data["credential_id"], created["id"])
+
+        # Update one label and keep its saved token, add one token, delete the other.
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {
+                "tokens": [
+                    {"id": first_id, "label": "Read only", "token": ""},
+                    {"label": "New", "token": "tok_three_789"},
+                ]
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        body = response.json()["data"]
+        self.assertEqual(body["token_count"], 2)
+        labels = sorted(item["label"] for item in body["tokens"])
+        self.assertEqual(labels, ["New", "Read only"])
+        ids = {item["id"] for item in body["tokens"]}
+        self.assertIn(first_id, ids)
+        self.assertNotIn(second_id, ids)
+        response = self.client.get(f"{BASE}/tokens/{first_id}/secret/")
+        self.assertEqual(response.json()["data"]["token"], "tok_one_123")
+        response = self.client.get(f"{BASE}/tokens/{second_id}/secret/")
+        self.assertEqual(response.status_code, 404)
+
+        # Empty list removes all tokens.
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/", {"tokens": []}, format="json"
+        )
+        self.assertEqual(response.json()["data"]["token_count"], 0)
+
+        # A token of another credential cannot be updated here.
+        other = self.create(target="other.com", tokens=[{"label": "x", "token": "t"}])
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"tokens": [{"id": other["tokens"][0]["id"], "label": "y", "token": ""}]},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+        response = self.client.post(
+            f"{BASE}/credentials/",
+            self.payload(target="notoken.com", tokens=[{"label": "x", "token": ""}]),
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("tokens", response.json()["error"]["details"])
+
+        response = self.client.post(f"{BASE}/tokens/{first_id}/secret/")
+        self.assertEqual(response.status_code, 405)
+
+        # The credential secret includes each token with its QR code.
+        response = self.client.patch(
+            f"{BASE}/credentials/{created['id']}/",
+            {"tokens": [{"label": "Read only", "token": "tok_one_123"}]},
+            format="json",
+        )
+        response = self.client.get(f"{BASE}/credentials/{created['id']}/secret/")
+        self.assertEqual(response.status_code, 200)
+        data = response.json()["data"]
+        self.assertEqual(len(data["tokens"]), 1)
+        self.assertEqual(data["tokens"][0]["label"], "Read only")
+        self.assertEqual(data["tokens"][0]["token"], "tok_one_123")
+        self.assertTrue(
+            data["tokens"][0]["qr_code"].startswith("data:image/png;base64,")
+        )
+
+    def test_token_filters_and_ordering(self):
+        with_tokens = self.create(
+            target="has.com",
+            email="a@example.com",
+            tokens=[
+                {"label": "one", "token": "t1"},
+                {"label": "two", "token": "t2"},
+            ],
+        )
+        one_token = self.create(
+            target="one.com",
+            email="b@example.com",
+            tokens=[{"label": "one", "token": "t3"}],
+        )
+        no_token = self.create(target="none.com", email="c@example.com")
+
+        def search(body):
+            response = self.client.post(
+                f"{BASE}/credentials/search/", body, format="json"
+            )
+            self.assertEqual(response.status_code, 200, response.content)
+            return response.json()["data"]
+
+        self.assertEqual(search({"tokens": "has"})["pagination"]["total"], 2)
+        self.assertEqual(search({"tokens": "none"})["pagination"]["total"], 1)
+        self.assertEqual(search({"tokens": "any"})["pagination"]["total"], 3)
+        response = self.client.post(
+            f"{BASE}/credentials/search/", {"tokens": "wrong"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+
+        tree = search(
+            {
+                "groups": {
+                    "type": "condition",
+                    "field": "tokens",
+                    "value": "has",
+                }
+            }
+        )
+        self.assertEqual(tree["pagination"]["total"], 2)
+
+        # A credential with two tokens is not repeated.
+        ordered = search({"tokens": "has", "ordering": "-token_count"})
+        self.assertEqual(
+            [item["target"]["value"] for item in ordered["items"]],
+            ["has.com", "one.com"],
+        )
+        self.assertEqual(ordered["items"][0]["token_count"], 2)
+        self.assertNotIn("t1", json.dumps(ordered))
+
+        response = self.client.post(
+            f"{BASE}/credentials/grouped/", {"tokens": "has"}, format="json"
+        )
+        data = response.json()["data"]
+        self.assertEqual(data["pagination"]["total"], 2)
+        self.assertEqual(data["total_credentials"], 2)
+
+        response = self.client.post(
+            f"{BASE}/credentials/grouped/", {"tokens": "none"}, format="json"
+        )
+        data = response.json()["data"]
+        self.assertEqual([g["target"]["value"] for g in data["groups"]], ["none.com"])
+
+        target_id = with_tokens["target"]["id"]
+        response = self.client.post(
+            f"{BASE}/credentials/target/{target_id}/", {"tokens": "none"}, format="json"
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 0)
+        response = self.client.post(
+            f"{BASE}/credentials/target/{target_id}/", {"tokens": "has"}, format="json"
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+        self.assertEqual(response.json()["data"]["items"][0]["id"], with_tokens["id"])
+        self.assertNotEqual(no_token["id"], one_token["id"])
+
     def test_method_not_allowed(self):
         response = self.client.put(f"{BASE}/credentials/", {}, format="json")
         self.assertEqual(response.status_code, 405)

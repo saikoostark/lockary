@@ -1,6 +1,8 @@
+import AddIcon from '@mui/icons-material/Add'
 import AutorenewIcon from '@mui/icons-material/Autorenew'
 import CheckCircleRoundedIcon from '@mui/icons-material/CheckCircleRounded'
 import ContentCopyIcon from '@mui/icons-material/ContentCopy'
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline'
 import RadioButtonUncheckedRoundedIcon from '@mui/icons-material/RadioButtonUncheckedRounded'
 import VisibilityIcon from '@mui/icons-material/Visibility'
 import VisibilityOffIcon from '@mui/icons-material/VisibilityOff'
@@ -59,6 +61,22 @@ const EMPTY_VALUES: FormValues = {
   password_confirm: '',
 }
 
+interface TokenDraft {
+  key: string
+  id?: number
+  label: string
+  token: string
+  hasToken: boolean
+  visible: boolean
+}
+
+let tokenKeyCounter = 0
+
+function nextTokenKey(): string {
+  tokenKeyCounter += 1
+  return `token-${Date.now()}-${tokenKeyCounter}`
+}
+
 interface Props {
   open: boolean
   credential: Credential | null
@@ -93,6 +111,8 @@ export default function CredentialFormDialog({
   const [advanced, setAdvanced] = useState(false)
   const [authenticatorOptions, setAuthenticatorOptions] = useState<string[]>([])
   const [authenticatorInput, setAuthenticatorInput] = useState('')
+  const [tokenRows, setTokenRows] = useState<TokenDraft[]>([])
+  const [revealing, setRevealing] = useState<string>('')
 
   useEffect(() => {
     if (!open) return
@@ -112,6 +132,7 @@ export default function CredentialFormDialog({
 
   useEffect(() => {
     if (!open) return
+    let active = true
     setValues(
       credential
         ? {
@@ -129,6 +150,37 @@ export default function CredentialFormDialog({
         : { ...EMPTY_VALUES },
     )
     setAuthenticatorInput(credential?.authenticator || '')
+    const savedTokens = credential?.tokens || []
+    const rows: TokenDraft[] = savedTokens.map((token) => ({
+      key: nextTokenKey(),
+      id: token.id,
+      label: token.label || '',
+      token: '',
+      hasToken: token.has_token,
+      visible: false,
+    }))
+    setTokenRows(rows)
+    setRevealing('')
+    // Fill the saved token strings, so the edit form can show or copy them.
+    savedTokens.forEach((token, index) => {
+      if (!token.has_token) return
+      const key = rows[index].key
+      api
+        .revealToken(token.id)
+        .then((data) => {
+          if (!active) return
+          setTokenRows((current) =>
+            current.map((row) =>
+              row.key === key && row.id === token.id && !row.token
+                ? { ...row, token: data.token }
+                : row,
+            ),
+          )
+        })
+        .catch(() => {
+          // The token stays empty and can be typed again.
+        })
+    })
     setPolicy(normalizePolicy(credential?.password_policy))
     setErrors({})
     setFormError('')
@@ -136,6 +188,9 @@ export default function CredentialFormDialog({
     setGenerating(false)
     setVisible(false)
     setAdvanced(false)
+    return () => {
+      active = false
+    }
   }, [open, credential])
 
   const setField =
@@ -174,6 +229,58 @@ export default function CredentialFormDialog({
       .catch(() => {
         // The credential save also creates the name.
       })
+  }
+
+  const addTokenRow = () => {
+    setTokenRows((rows) => [
+      ...rows,
+      { key: nextTokenKey(), label: '', token: '', hasToken: false, visible: false },
+    ])
+  }
+
+  const updateTokenRow = (key: string, patch: Partial<TokenDraft>) => {
+    setTokenRows((rows) =>
+      rows.map((row) => (row.key === key ? { ...row, ...patch } : row)),
+    )
+  }
+
+  const removeTokenRow = (key: string) => {
+    setTokenRows((rows) => rows.filter((row) => row.key !== key))
+  }
+
+  const toggleTokenVisibility = async (row: TokenDraft) => {
+    if (row.visible) {
+      updateTokenRow(row.key, { visible: false })
+      return
+    }
+    if (row.token) {
+      updateTokenRow(row.key, { visible: true })
+      return
+    }
+    if (!row.id || !row.hasToken) {
+      updateTokenRow(row.key, { visible: true })
+      return
+    }
+    setRevealing(row.key)
+    setFormError('')
+    try {
+      const data = await api.revealToken(row.id)
+      updateTokenRow(row.key, { token: data.token, visible: true })
+    } catch (error) {
+      setFormError(error instanceof Error ? error.message : 'Cannot open this token.')
+    } finally {
+      setRevealing('')
+    }
+  }
+
+  const copyToken = async (row: TokenDraft) => {
+    if (!row.token) return
+    try {
+      await navigator.clipboard.writeText(row.token)
+      onCopied?.('Token copied to the clipboard.')
+    } catch {
+      onCopied?.('Cannot copy. Select the text and copy it by hand.', 'warning')
+    }
   }
 
   const targetIsPackage = values.kind === 'package'
@@ -230,6 +337,12 @@ export default function CredentialFormDialog({
         .filter((rule) => !rule.passed)
         .map((rule) => rule.label)
     }
+    tokenRows.forEach((row, index) => {
+      const needsToken = !row.id || !row.hasToken
+      if (needsToken && !row.token) {
+        nextErrors[`token-${index}`] = ['The token string is required.']
+      }
+    })
 
     setErrors(nextErrors)
     setFormError('')
@@ -247,6 +360,11 @@ export default function CredentialFormDialog({
         recovery_email: values.recovery_email.trim(),
         authenticator: values.authenticator.trim(),
         policy,
+        tokens: tokenRows.map((row) => ({
+          ...(row.id ? { id: row.id } : {}),
+          label: row.label.trim(),
+          token: row.token,
+        })),
       }
       if (values.password) {
         payload.password = values.password
@@ -375,6 +493,131 @@ export default function CredentialFormDialog({
                   {fieldError('identity')}
                 </Typography>
               ) : null}
+            </Box>
+
+            <Box>
+              <Stack direction="row" alignItems="center" justifyContent="space-between" spacing={1}>
+                <Box>
+                  <Typography variant="subtitle2">API tokens (optional)</Typography>
+                  <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
+                    Tokens for this account. Each token has its own label.
+                  </Typography>
+                </Box>
+                <Button size="small" startIcon={<AddIcon />} onClick={addTokenRow}>
+                  Add token
+                </Button>
+              </Stack>
+              {tokenRows.length === 0 ? (
+                <Typography variant="caption" color="text.secondary" sx={{ display: 'block', mt: 1 }}>
+                  No tokens for this account.
+                </Typography>
+              ) : null}
+              {tokenRows.map((row, index) => {
+                const tokenError = fieldError(`token-${index}`)
+                const savedEmpty = Boolean(row.id) && row.hasToken && !row.token
+                const busy = revealing === row.key
+                return (
+                  <Box
+                    key={row.key}
+                    sx={{
+                      mt: 1.5,
+                      p: 1.5,
+                      border: '1px solid',
+                      borderColor: 'divider',
+                      borderRadius: 1.5,
+                    }}
+                  >
+                    <Stack
+                      direction={{ xs: 'column', sm: 'row' }}
+                      spacing={1}
+                      alignItems={{ xs: 'stretch', sm: 'flex-start' }}
+                    >
+                      <TextField
+                        size="small"
+                        label="Token label"
+                        value={row.label}
+                        onChange={(event) =>
+                          updateTokenRow(row.key, { label: event.target.value })
+                        }
+                        placeholder="Read and write, CI…"
+                        sx={{ flex: '0 1 180px' }}
+                        inputProps={{ 'aria-label': `Token label ${index + 1}` }}
+                      />
+                      <TextField
+                        size="small"
+                        label="Token"
+                        value={row.token}
+                        onChange={(event) =>
+                          updateTokenRow(row.key, { token: event.target.value })
+                        }
+                        type={row.visible ? 'text' : 'password'}
+                        placeholder={row.id ? 'Leave empty to keep the saved token' : 'Paste the token'}
+                        error={Boolean(tokenError)}
+                        helperText={tokenError}
+                        sx={{ flex: 1 }}
+                        inputProps={{ 'aria-label': `Token ${index + 1}` }}
+                        InputProps={{
+                          endAdornment: (
+                            <InputAdornment position="end">
+                              <Tooltip title="Copy">
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    edge="end"
+                                    disabled={!row.token}
+                                    onClick={() => copyToken(row)}
+                                    aria-label={`Copy token ${index + 1}`}
+                                  >
+                                    <ContentCopyIcon fontSize="small" />
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                              <Tooltip title={row.visible ? 'Hide' : 'Show'}>
+                                <span>
+                                  <IconButton
+                                    size="small"
+                                    edge="end"
+                                    disabled={busy}
+                                    onClick={() => toggleTokenVisibility(row)}
+                                    aria-label={
+                                      row.visible
+                                        ? `Hide token ${index + 1}`
+                                        : `Show token ${index + 1}`
+                                    }
+                                  >
+                                    {busy ? (
+                                      <CircularProgress size={16} />
+                                    ) : row.visible ? (
+                                      <VisibilityOffIcon fontSize="small" />
+                                    ) : (
+                                      <VisibilityIcon fontSize="small" />
+                                    )}
+                                  </IconButton>
+                                </span>
+                              </Tooltip>
+                            </InputAdornment>
+                          ),
+                        }}
+                      />
+                      <Tooltip title="Remove this token">
+                        <IconButton
+                          size="small"
+                          onClick={() => removeTokenRow(row.key)}
+                          aria-label={`Remove token ${index + 1}`}
+                          sx={{ alignSelf: { xs: 'flex-end', sm: 'center' } }}
+                        >
+                          <DeleteOutlineIcon fontSize="small" />
+                        </IconButton>
+                      </Tooltip>
+                    </Stack>
+                    {savedEmpty ? (
+                      <Typography variant="caption" color="text.secondary">
+                        The saved token stays as it is.
+                      </Typography>
+                    ) : null}
+                  </Box>
+                )
+              })}
             </Box>
 
             <TextField

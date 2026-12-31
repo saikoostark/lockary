@@ -194,6 +194,7 @@ export default function CredentialTable({
             <TableRow>
               <TableCell>Site or app</TableCell>
               <TableCell>Identity</TableCell>
+              <TableCell>Tokens</TableCell>
               <TableCell>Added</TableCell>
               <TableCell>Last opened</TableCell>
               <TableCell align="right">Actions</TableCell>
@@ -202,13 +203,13 @@ export default function CredentialTable({
           <TableBody>
             {firstLoad ? (
               <TableRow>
-                <TableCell colSpan={5} align="center" sx={{ py: 7 }}>
+                <TableCell colSpan={6} align="center" sx={{ py: 7 }}>
                   <CircularProgress size={26} />
                 </TableCell>
               </TableRow>
             ) : credentials.length === 0 ? (
               <TableRow>
-                <TableCell colSpan={5} align="center" sx={{ py: 7 }}>
+                <TableCell colSpan={6} align="center" sx={{ py: 7 }}>
                   <Stack spacing={1} alignItems="center">
                     <Avatar
                       variant="rounded"
@@ -249,6 +250,9 @@ export default function CredentialTable({
                   </TableCell>
                   <TableCell>
                     <IdentityCell credential={credential} />
+                  </TableCell>
+                  <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                    {credential.token_count > 0 ? credential.token_count : '—'}
                   </TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>{formatDate(credential.created_at)}</TableCell>
                   <TableCell sx={{ whiteSpace: 'nowrap' }}>
