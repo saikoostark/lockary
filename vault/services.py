@@ -7,11 +7,11 @@ Telegram bot, a CLI) can reuse it.
 from __future__ import annotations
 
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import Count, Max, Q
 from django.utils import timezone
 
 from vault import crypto
-from vault.dtos import credential_dto, page_dto, secret_dto
+from vault.dtos import credential_dto, credential_group_dto, page_dto, secret_dto
 from vault.exceptions import (
     DomainError,
     KeyUnavailableError,
@@ -54,6 +54,52 @@ class CredentialService:
         ordering: str | None = None,
     ) -> dict:
         queryset = search_queryset(filters, combine)
+        queryset = apply_ordering(queryset, ordering)
+        items, pagination = paginate(queryset, page, page_size)
+        return page_dto(items, pagination)
+
+    @staticmethod
+    def grouped(
+        filters: dict,
+        combine: str = "and",
+        page: int = 1,
+        page_size: int | None = None,
+    ) -> dict:
+        """Group the matching credentials by target and page over the groups.
+
+        Groups come first when their newest credential is newer. Pagination
+        counts groups, not credentials.
+        """
+        queryset = search_queryset(filters, combine)
+        total_credentials = queryset.count()
+        rows = (
+            queryset.order_by()
+            .values("target_id", "target__kind", "target__value")
+            .annotate(
+                credential_count=Count("id"),
+                latest_created_at=Max("created_at"),
+            )
+            .order_by("-latest_created_at", "-target_id")
+        )
+        items, pagination = paginate(rows, page, page_size)
+        return {
+            "groups": [credential_group_dto(row) for row in items],
+            "pagination": pagination,
+            "total_credentials": total_credentials,
+        }
+
+    @staticmethod
+    def by_target(
+        target_id: int,
+        filters: dict,
+        combine: str = "and",
+        page: int = 1,
+        page_size: int | None = None,
+        ordering: str | None = None,
+    ) -> dict:
+        if not Target.objects.filter(pk=target_id).exists():
+            raise NotFoundError(f"Target {target_id} was not found.")
+        queryset = search_queryset(filters, combine).filter(target_id=target_id)
         queryset = apply_ordering(queryset, ordering)
         items, pagination = paginate(queryset, page, page_size)
         return page_dto(items, pagination)

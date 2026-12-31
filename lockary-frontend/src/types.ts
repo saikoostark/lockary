@@ -51,6 +51,18 @@ export interface CredentialPage {
   pagination: Pagination
 }
 
+export interface TargetGroup {
+  target: Target
+  credential_count: number
+  latest_created_at: string | null
+}
+
+export interface TargetGroupPage {
+  groups: TargetGroup[]
+  pagination: Pagination
+  total_credentials: number
+}
+
 export type SecretField = 'password' | 'email' | 'username' | 'phone' | 'recovery_email'
 
 export interface Authenticator {
@@ -134,7 +146,7 @@ export interface PagedQuery {
 }
 
 export interface SearchQuery extends PagedQuery {
-  groups: SearchNodeInput
+  groups?: SearchNodeInput
   ordering: string
 }
 

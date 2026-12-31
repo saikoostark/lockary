@@ -529,6 +529,90 @@ class ApiTestCase(KeyFileTestCase, APITestCase):
         self.assertFalse(response.json()["data"]["valid"])
         self.assertTrue(response.json()["data"]["errors"])
 
+    def test_grouped_returns_targets_newest_first_and_pages_groups(self):
+        self.create(target="old.com", email="a@example.com")
+        self.create(target="old.com", email="b@example.com")
+        self.create(target="mid.com", email="m@example.com")
+        self.create(target="new.com", email="n@example.com")
+
+        response = self.client.post(
+            f"{BASE}/credentials/grouped/",
+            {"page": 1, "page_size": 2},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        values = [group["target"]["value"] for group in data["groups"]]
+        self.assertEqual(values, ["new.com", "mid.com"])
+        self.assertEqual(data["groups"][0]["credential_count"], 1)
+        self.assertIsNotNone(data["groups"][0]["latest_created_at"])
+        self.assertEqual(data["pagination"]["total"], 3)
+        self.assertEqual(data["pagination"]["total_pages"], 2)
+        self.assertTrue(data["pagination"]["has_next"])
+        self.assertEqual(data["total_credentials"], 4)
+        self.assertNotIn("password_cipher", json.dumps(data))
+        self.assertNotIn("password", json.dumps(data))
+
+        response = self.client.post(
+            f"{BASE}/credentials/grouped/",
+            {"page": 2, "page_size": 2},
+            format="json",
+        )
+        data = response.json()["data"]
+        self.assertEqual([g["target"]["value"] for g in data["groups"]], ["old.com"])
+        self.assertEqual(data["groups"][0]["credential_count"], 2)
+        self.assertFalse(data["pagination"]["has_next"])
+
+    def test_grouped_applies_search_filters(self):
+        self.create(target="github.com", email="dev@example.com")
+        self.create(target="github.com", email="other@example.com")
+        self.create(target="gitlab.com", email="dev@example.com")
+
+        response = self.client.post(
+            f"{BASE}/credentials/grouped/",
+            {"email": "dev"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        counts = {g["target"]["value"]: g["credential_count"] for g in data["groups"]}
+        self.assertEqual(counts, {"gitlab.com": 1, "github.com": 1})
+        self.assertEqual(data["pagination"]["total"], 2)
+        self.assertEqual(data["total_credentials"], 2)
+
+    def test_credentials_for_one_target(self):
+        first = self.create(target="example.com", email="one@example.com")
+        second = self.create(target="example.com", email="two@example.com")
+        self.create(target="other.com", email="three@example.com")
+        target_id = first["target"]["id"]
+
+        response = self.client.post(
+            f"{BASE}/credentials/target/{target_id}/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, 200, response.content)
+        data = response.json()["data"]
+        self.assertEqual(data["pagination"]["total"], 2)
+        self.assertEqual(
+            {item["id"] for item in data["items"]},
+            {first["id"], second["id"]},
+        )
+        self.assertTrue(all(item["target"]["id"] == target_id for item in data["items"]))
+
+        response = self.client.post(
+            f"{BASE}/credentials/target/{target_id}/",
+            {"email": "one"},
+            format="json",
+        )
+        self.assertEqual(response.json()["data"]["pagination"]["total"], 1)
+
+        response = self.client.post(
+            f"{BASE}/credentials/target/999999/", {}, format="json"
+        )
+        self.assertEqual(response.status_code, 404)
+
+        response = self.client.get(f"{BASE}/credentials/target/{target_id}/")
+        self.assertEqual(response.status_code, 405)
+
     def test_method_not_allowed(self):
         response = self.client.put(f"{BASE}/credentials/", {}, format="json")
         self.assertEqual(response.status_code, 405)
