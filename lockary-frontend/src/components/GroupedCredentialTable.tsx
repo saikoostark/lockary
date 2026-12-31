@@ -5,6 +5,7 @@ import {
   Alert,
   Avatar,
   Box,
+  Button,
   Chip,
   CircularProgress,
   IconButton,
@@ -99,6 +100,9 @@ function SkeletonRows() {
             <Skeleton variant="text" width={70} height={18} />
           </TableCell>
           <TableCell>
+            <Skeleton variant="text" width={24} height={18} />
+          </TableCell>
+          <TableCell>
             <Skeleton variant="text" width={96} height={18} />
           </TableCell>
           <TableCell>
@@ -173,13 +177,13 @@ export default function GroupedCredentialTable({
   const [expanded, setExpanded] = useState<Set<number>>(new Set())
   const [entries, setEntries] = useState<Record<number, EntryState>>({})
   const requested = useRef<Set<number>>(new Set())
+  const expandedRef = useRef<Set<number>>(new Set())
+  const previousKey = useRef('')
+  const previousLoader = useRef<Props['loadTargetCredentials'] | null>(null)
 
-  // A new page, filter or ordering clears the open targets and their rows.
   useEffect(() => {
-    requested.current = new Set()
-    setExpanded(new Set())
-    setEntries({})
-  }, [groups, loadTargetCredentials])
+    expandedRef.current = expanded
+  }, [expanded])
 
   const requestGroup = useCallback(
     (targetId: number) => {
@@ -211,6 +215,26 @@ export default function GroupedCredentialTable({
     [loadTargetCredentials],
   )
 
+  const groupsKey = groups.map((group) => group.target.id).join(',')
+
+  // A new page, filter or ordering folds every target. A plain reload of the
+  // same groups keeps them open and loads their rows again.
+  useEffect(() => {
+    const sameGroups =
+      groupsKey !== '' &&
+      groupsKey === previousKey.current &&
+      loadTargetCredentials === previousLoader.current
+    previousKey.current = groupsKey
+    previousLoader.current = loadTargetCredentials
+    requested.current = new Set()
+    setEntries({})
+    if (!sameGroups) {
+      setExpanded(new Set())
+      return
+    }
+    expandedRef.current.forEach((targetId) => requestGroup(targetId))
+  }, [groups, groupsKey, loadTargetCredentials, requestGroup])
+
   const toggleGroup = (targetId: number) => {
     const isOpen = expanded.has(targetId)
     setExpanded((previous) => {
@@ -222,8 +246,42 @@ export default function GroupedCredentialTable({
     if (!isOpen) requestGroup(targetId)
   }
 
+  const expandAll = () => {
+    setExpanded(new Set(groups.map((group) => group.target.id)))
+    groups.forEach((group) => requestGroup(group.target.id))
+  }
+
+  const collapseAll = () => {
+    setExpanded(new Set())
+  }
+
   return (
     <Paper variant="outlined" sx={{ borderRadius: 2, overflow: 'hidden', borderColor: 'divider' }}>
+      <Stack
+        direction="row"
+        spacing={1}
+        justifyContent="flex-end"
+        sx={{ px: 1.5, py: 1, borderBottom: '1px solid', borderColor: 'divider' }}
+      >
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<ExpandMoreIcon />}
+          onClick={expandAll}
+          disabled={groups.length === 0}
+        >
+          Expand all
+        </Button>
+        <Button
+          size="small"
+          variant="outlined"
+          startIcon={<ExpandLessIcon />}
+          onClick={collapseAll}
+          disabled={expanded.size === 0}
+        >
+          Collapse all
+        </Button>
+      </Stack>
       <Box sx={{ position: 'relative' }}>
         {refreshing ? (
           <LinearProgress
@@ -339,6 +397,7 @@ export default function GroupedCredentialTable({
                                     <TableRow>
                                       <TableCell>Identity</TableCell>
                                       <TableCell>Label</TableCell>
+                                      <TableCell>Tokens</TableCell>
                                       <TableCell>Added</TableCell>
                                       <TableCell>Last opened</TableCell>
                                       <TableCell align="right">Actions</TableCell>
@@ -359,6 +418,11 @@ export default function GroupedCredentialTable({
                                           >
                                             {credential.label || '—'}
                                           </Typography>
+                                        </TableCell>
+                                        <TableCell sx={{ whiteSpace: 'nowrap' }}>
+                                          {credential.token_count > 0
+                                            ? credential.token_count
+                                            : '—'}
                                         </TableCell>
                                         <TableCell sx={{ whiteSpace: 'nowrap' }}>
                                           {formatDate(credential.created_at)}

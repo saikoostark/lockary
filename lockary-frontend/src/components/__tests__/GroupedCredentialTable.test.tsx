@@ -97,6 +97,95 @@ describe('GroupedCredentialTable', () => {
     expect(loadTargetCredentials).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps open groups open when the same groups reload', async () => {
+    const user = userEvent.setup()
+    const loadTargetCredentials = vi.fn().mockResolvedValue([makeCredential()])
+    const firstPage = makeGroupPage([makeTargetGroup()])
+    const handlers = {
+      onPageChange: vi.fn(),
+      onPageSizeChange: vi.fn(),
+      onShow: vi.fn(),
+      onEdit: vi.fn(),
+      onDelete: vi.fn(),
+      onAdd: vi.fn(),
+      loadTargetCredentials,
+    }
+    const { rerender } = render(
+      <GroupedCredentialTable
+        groups={firstPage.groups}
+        pagination={firstPage.pagination}
+        loading={false}
+        filtersActive={false}
+        page={1}
+        pageSize={10}
+        {...handlers}
+      />,
+    )
+
+    await user.click(screen.getByText('example.com'))
+    expect(await screen.findByText('m***e@ex*****.co*')).toBeInTheDocument()
+
+    const secondPage = makeGroupPage([makeTargetGroup()])
+    rerender(
+      <GroupedCredentialTable
+        groups={secondPage.groups}
+        pagination={secondPage.pagination}
+        loading={false}
+        filtersActive={false}
+        page={1}
+        pageSize={10}
+        {...handlers}
+      />,
+    )
+    expect(await screen.findByText('m***e@ex*****.co*')).toBeInTheDocument()
+    expect(loadTargetCredentials).toHaveBeenCalledTimes(2)
+  })
+
+  it('expands all groups and collapses all groups', async () => {
+    const user = userEvent.setup()
+    const groups = [
+      makeTargetGroup({ target: { id: 1, kind: 'domain', value: 'one.com' } }),
+      makeTargetGroup({ target: { id: 2, kind: 'domain', value: 'two.com' } }),
+    ]
+    const loadTargetCredentials = vi
+      .fn()
+      .mockImplementation(async (targetId: number) => [
+        makeCredential({ id: targetId, target: { id: targetId, kind: 'domain', value: `site${targetId}.com` } }),
+      ])
+    setup({ groups, loadTargetCredentials })
+
+    await user.click(screen.getByRole('button', { name: 'Expand all' }))
+    expect(loadTargetCredentials).toHaveBeenCalledWith(1)
+    expect(loadTargetCredentials).toHaveBeenCalledWith(2)
+    expect(
+      await screen.findByRole('table', { name: 'Credentials for one.com' }),
+    ).toBeInTheDocument()
+    expect(
+      await screen.findByRole('table', { name: 'Credentials for two.com' }),
+    ).toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Collapse all' }))
+    expect(
+      screen.queryByRole('table', { name: 'Credentials for one.com' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.queryByRole('table', { name: 'Credentials for two.com' }),
+    ).not.toBeInTheDocument()
+  })
+
+  it('shows the token count in the expanded credential rows', async () => {
+    const user = userEvent.setup()
+    setup({
+      loadTargetCredentials: vi
+        .fn()
+        .mockResolvedValue([makeCredential({ id: 7, token_count: 2 })]),
+    })
+
+    await user.click(screen.getByText('com.whatsapp'))
+    expect(await screen.findByText('Tokens')).toBeInTheDocument()
+    expect(screen.getByText('2')).toBeInTheDocument()
+  })
+
   it('opens and closes a target when the whole row is clicked', async () => {
     const user = userEvent.setup()
     const loadTargetCredentials = vi.fn().mockResolvedValue([makeCredential()])

@@ -12,6 +12,7 @@ vi.mock('../../api/client', () => ({
     generatePassword: vi.fn(),
     listAuthenticators: vi.fn(),
     createAuthenticator: vi.fn(),
+    revealToken: vi.fn(),
   },
 }))
 
@@ -203,6 +204,74 @@ describe('CredentialFormDialog', () => {
 
     expect(screen.getByLabelText('Recovery email (optional)')).toHaveValue('backup@example.com')
     expect(screen.getByLabelText('Authenticator (optional)')).toHaveValue('Authy')
+  })
+
+  it('requires a token string for each new token and sends the tokens', async () => {
+    const user = userEvent.setup()
+    const { onRequestSave } = setup()
+
+    await user.type(screen.getByLabelText('Domain'), 'github.com')
+    await user.type(screen.getByLabelText('Email'), 'dev@example.com')
+    await user.type(screen.getByLabelText('Password'), 'StrongPass123!')
+    await user.type(screen.getByLabelText('Confirm password'), 'StrongPass123!')
+    await user.click(screen.getByRole('button', { name: 'Add token' }))
+    await user.type(screen.getByLabelText('Token label 1'), 'CI')
+    await user.click(screen.getByRole('button', { name: 'Add credential' }))
+    expect(screen.getByText('The token string is required.')).toBeInTheDocument()
+    expect(onRequestSave).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText('Token 1'), 'ghp_secret')
+    await user.click(screen.getByRole('button', { name: 'Add token' }))
+    await user.type(screen.getByLabelText('Token label 2'), 'Read')
+    await user.type(screen.getByLabelText('Token 2'), 'ghp_read')
+    await user.click(screen.getByRole('button', { name: 'Remove token 1' }))
+    await user.click(screen.getByRole('button', { name: 'Add credential' }))
+
+    await waitFor(() => expect(onRequestSave).toHaveBeenCalledTimes(1))
+    expect(onRequestSave).toHaveBeenCalledWith(
+      expect.objectContaining({
+        tokens: [{ label: 'Read', token: 'ghp_read' }],
+      }),
+    )
+  })
+
+  it('shows saved tokens on edit, reveals one and deletes removed ones', async () => {
+    const user = userEvent.setup()
+    mockedApi.revealToken.mockResolvedValue({
+      id: 5,
+      label: 'CI',
+      token: 'ghp_saved',
+      credential_id: 1,
+    })
+    const credential = makeCredential({
+      token_count: 1,
+      tokens: [
+        {
+          id: 5,
+          label: 'CI',
+          has_token: true,
+          created_at: '2026-01-01T10:00:00Z',
+          updated_at: '2026-01-01T10:00:00Z',
+        },
+      ],
+    })
+    const { onRequestSave } = setup({ credential })
+
+    expect(screen.getByLabelText('Token label 1')).toHaveValue('CI')
+    await waitFor(() => expect(mockedApi.revealToken).toHaveBeenCalledWith(5))
+    await waitFor(() => expect(screen.getByLabelText('Token 1')).toHaveValue('ghp_saved'))
+    expect(screen.getByLabelText('Token 1')).toHaveAttribute('type', 'password')
+    expect(screen.queryByRole('button', { name: 'Show saved token 1' })).not.toBeInTheDocument()
+    expect(screen.getAllByRole('button', { name: 'Show token 1' })).toHaveLength(1)
+    await user.click(screen.getByRole('button', { name: 'Show token 1' }))
+    expect(screen.getByLabelText('Token 1')).toHaveAttribute('type', 'text')
+    await user.click(screen.getByRole('button', { name: 'Hide token 1' }))
+    expect(screen.getByLabelText('Token 1')).toHaveAttribute('type', 'password')
+
+    await user.click(screen.getByRole('button', { name: 'Remove token 1' }))
+    await user.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(onRequestSave).toHaveBeenCalledTimes(1))
+    expect(onRequestSave.mock.calls[0][0].tokens).toEqual([])
   })
 
   it('edits without a new password', async () => {

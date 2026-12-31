@@ -22,8 +22,29 @@ def authenticator_dto(authenticator) -> dict:
     }
 
 
+def token_dto(token) -> dict:
+    """Public DTO. It never contains the token string or its ciphertext."""
+    return {
+        "id": token.id,
+        "label": token.label,
+        "has_token": bool(token.token_cipher),
+        "created_at": _iso(token.created_at),
+        "updated_at": _iso(token.updated_at),
+    }
+
+
+def token_secret_dto(token, value: str) -> dict:
+    return {
+        "id": token.id,
+        "label": token.label,
+        "token": value,
+        "credential_id": token.credential_id,
+    }
+
+
 def credential_dto(credential: Credential) -> dict:
     """Public DTO. It never contains the password or its ciphertext."""
+    tokens = list(credential.tokens.all())
     return {
         "id": credential.id,
         "target": target_dto(credential.target),
@@ -37,17 +58,25 @@ def credential_dto(credential: Credential) -> dict:
         ),
         "has_password": bool(credential.password_cipher),
         "password_policy": credential.password_policy,
+        "token_count": len(tokens),
+        "tokens": [token_dto(item) for item in tokens],
         "created_at": _iso(credential.created_at),
         "updated_at": _iso(credential.updated_at),
         "last_accessed_at": _iso(credential.last_accessed_at),
     }
 
 
-def secret_dto(credential: Credential, password: str, qr_code: str) -> dict:
+def secret_dto(
+    credential: Credential,
+    password: str,
+    qr_code: str,
+    tokens: list[dict] | None = None,
+) -> dict:
     return {
         "id": credential.id,
         "password": password,
         "qr_code": qr_code,
+        "tokens": tokens or [],
         "last_accessed_at": _iso(credential.last_accessed_at),
     }
 

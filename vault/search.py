@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from vault.exceptions import ValidationError
-from vault.models import Credential, TargetKind
+from vault.models import ApiToken, Credential, TargetKind
 
 ORDERING_FIELDS = {
     "created_at": "created_at",
@@ -15,7 +15,9 @@ ORDERING_FIELDS = {
 
 COMBINE_CHOICES = ("and", "or")
 
-BLOCK_FIELDS = ("target", "kind", "email", "username", "phone", "label")
+BLOCK_FIELDS = ("target", "kind", "email", "username", "phone", "label", "tokens")
+
+TOKEN_FILTERS = ("any", "has", "none")
 
 NODE_TYPES = ("condition", "group")
 
@@ -83,7 +85,11 @@ def search_queryset(filters: dict, combine: str = "and"):
         if value:
             clauses.append(Q(**{f"{field}__icontains": value}))
 
-    queryset = Credential.objects.select_related("target", "authenticator")
+    token_clause = _token_q(filters.get("tokens"))
+    if token_clause is not None:
+        clauses.append(token_clause)
+
+    queryset = _base_queryset()
     if not clauses:
         return queryset
 
@@ -93,8 +99,30 @@ def search_queryset(filters: dict, combine: str = "and"):
     return queryset.filter(combined)
 
 
+def _base_queryset():
+    return Credential.objects.select_related("target", "authenticator").prefetch_related(
+        "tokens"
+    )
+
+
+def _token_q(raw):
+    """Build the query for the tokens filter: any, has or none."""
+    value = (_text(raw) or "any").lower()
+    if value == "any":
+        return None
+    if value not in TOKEN_FILTERS:
+        raise ValidationError(
+            "Tokens must be 'any', 'has' or 'none'.",
+            details={"tokens": ["Must be 'any', 'has' or 'none'."]},
+        )
+    # A subquery avoids a join, so a credential with many tokens is not repeated.
+    if value == "has":
+        return Q(pk__in=ApiToken.objects.values("credential_id"))
+    return ~Q(pk__in=ApiToken.objects.values("credential_id"))
+
+
 def _search_blocks(blocks):
-    queryset = Credential.objects.select_related("target", "authenticator")
+    queryset = _base_queryset()
     combined: Q | None = None
 
     for block in blocks:
@@ -114,7 +142,7 @@ def _search_blocks(blocks):
 
 
 def _search_tree(root):
-    queryset = Credential.objects.select_related("target", "authenticator")
+    queryset = _base_queryset()
     combined = _node_q(root, depth=0, count=[0])
     if combined is None:
         return queryset
@@ -200,6 +228,8 @@ def _condition_q(block) -> Q | None:
         return Q(target__kind=value)
     if field == "target":
         return Q(target__value__icontains=value)
+    if field == "tokens":
+        return _token_q(value)
     return Q(**{f"{field}__icontains": value})
 
 
@@ -207,13 +237,18 @@ def apply_ordering(queryset, ordering: str | None):
     ordering = (ordering or "-created_at").strip()
     descending = ordering.startswith("-")
     field = ordering[1:] if descending else ordering
-    if field not in ORDERING_FIELDS:
-        allowed = ", ".join(sorted(ORDERING_FIELDS))
+    allowed_fields = (*ORDERING_FIELDS, "token_count")
+    if field not in allowed_fields:
+        allowed = ", ".join(sorted(allowed_fields))
         raise ValidationError(
             f"Ordering must be one of: {allowed} (with an optional '-').",
             details={"ordering": [f"Allowed values: {allowed}."]},
         )
-    expression = ORDERING_FIELDS[field]
+    if field == "token_count":
+        queryset = queryset.annotate(ordering_token_count=Count("tokens"))
+        expression = "ordering_token_count"
+    else:
+        expression = ORDERING_FIELDS[field]
     return queryset.order_by(("-" if descending else "") + expression, "-id")
 
 

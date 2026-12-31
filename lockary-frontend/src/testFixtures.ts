@@ -11,6 +11,8 @@ export function makeCredential(overrides: Partial<Credential> = {}): Credential 
     recovery_email: '',
     authenticator: '',
     has_password: true,
+    token_count: 0,
+    tokens: [],
     password_policy: {
       min_length: 12,
       has_lowercase: true,

@@ -63,6 +63,12 @@ describe('CredentialTable', () => {
     expect(screen.queryByText('+15551234567')).not.toBeInTheDocument()
   })
 
+  it('shows the number of tokens for each entry', () => {
+    setup({ credentials: [makeCredential({ id: 9, token_count: 3 })] })
+    expect(screen.getByText('Tokens')).toBeInTheDocument()
+    expect(screen.getByText('3')).toBeInTheDocument()
+  })
+
   it('calls the row actions', async () => {
     const user = userEvent.setup()
     const handlers = setup()

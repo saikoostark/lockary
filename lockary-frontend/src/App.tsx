@@ -496,7 +496,6 @@ export default function App() {
         credential={secretFor}
         onClose={() => {
           setSecretFor(null)
-          load()
         }}
         onCopied={notify}
       />
